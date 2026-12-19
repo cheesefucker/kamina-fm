@@ -50,6 +50,14 @@ Open the [**latest release**](https://github.com/cheesefucker/kamina-fm/releases
 
 ### Arch Linux
 
+This downloads the latest release and installs it. Run it again to update:
+
+```bash
+curl -fLo /tmp/kamina.pkg.tar.zst "$(curl -fsSL https://api.github.com/repos/cheesefucker/kamina-fm/releases/latest | grep -o '"browser_download_url": *"[^"]*\.pkg\.tar\.zst' | cut -d'"' -f4)" && sudo pacman -U /tmp/kamina.pkg.tar.zst
+```
+
+Or install a file you have downloaded:
+
 ```bash
 sudo pacman -U ./kamina-…-x86_64.pkg.tar.zst
 ```

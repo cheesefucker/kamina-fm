@@ -50,6 +50,14 @@
 
 ### Arch Linux
 
+Команда скачает последний релиз и установит его. Для обновления запусти её ещё раз:
+
+```bash
+curl -fLo /tmp/kamina.pkg.tar.zst "$(curl -fsSL https://api.github.com/repos/cheesefucker/kamina-fm/releases/latest | grep -o '"browser_download_url": *"[^"]*\.pkg\.tar\.zst' | cut -d'"' -f4)" && sudo pacman -U /tmp/kamina.pkg.tar.zst
+```
+
+Или установи уже скачанный файл:
+
 ```bash
 sudo pacman -U ./kamina-…-x86_64.pkg.tar.zst
 ```
