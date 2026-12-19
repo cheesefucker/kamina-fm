@@ -1,0 +1,12 @@
+name = "Catppuccin Macchiato"
+
+[colors]
+background = "#24273a"
+sidebar = "#1e2030"
+surface = "#363a4f"
+text = "#cad3f5"
+muted = "#a5adcb"
+accent = "#c6a0f6"
+on_accent = "#181926"
+folder = "#8aadf4"
+danger = "#ed8796"

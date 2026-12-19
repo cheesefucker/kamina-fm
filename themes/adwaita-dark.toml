@@ -1,0 +1,12 @@
+name = "Adwaita Dark"
+
+[colors]
+background = "#1d1d20"
+sidebar = "#2e2e32"
+surface = "#36363a"
+text = "#ffffff"
+muted = "#a5a5a8"
+accent = "#3584e4"
+on_accent = "#ffffff"
+folder = "#62a0ea"
+danger = "#ff7b63"

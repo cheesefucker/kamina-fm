@@ -1,0 +1,12 @@
+name = "Kanagawa Dragon"
+
+[colors]
+background = "#181616"
+sidebar = "#12120f"
+surface = "#282727"
+text = "#c5c9c5"
+muted = "#a6a69c"
+accent = "#8ba4b0"
+on_accent = "#12120f"
+folder = "#8ba4b0"
+danger = "#c4746e"

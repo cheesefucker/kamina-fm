@@ -1,0 +1,12 @@
+name = "Monokai"
+
+[colors]
+background = "#272822"
+sidebar = "#1e1f1c"
+surface = "#3e3d32"
+text = "#f8f8f2"
+muted = "#a59f85"
+accent = "#a6e22e"
+on_accent = "#272822"
+folder = "#66d9ef"
+danger = "#f92672"

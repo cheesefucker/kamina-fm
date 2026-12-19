@@ -1,0 +1,1387 @@
+use crate::app::{self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, HEADER, LIST_HEAD, Menu, MenuItem, Message, PATH_INPUT, SEARCH_INPUT, Spot, TABS};
+use crate::config::{Mode, Sort};
+use crate::entry::{Entry, Location, human_size, human_time};
+use crate::geometry::{Geometry, PAD};
+use crate::hit::{Pointer, hit};
+use crate::icons::{Icon, symbol};
+use crate::keys::{ACTIONS, Action, Target};
+use crate::ops::Answer;
+use crate::places;
+use crate::theme::{Palette, alpha, mix};
+use iced::advanced::graphics::text::Paragraph;
+use iced::advanced::text::{self as core_text, Paragraph as _};
+use iced::widget::{
+    button, center, checkbox, column, container, image, opaque, pin, progress_bar, row, scrollable, slider, space,
+    stack, svg, text, text_input,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Point, Shadow, Size, Vector, border, mouse};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+type El<'a> = Element<'a, Message>;
+
+thread_local! {
+    static WIDTHS: RefCell<HashMap<(char, u32), f32>> = RefCell::default();
+}
+
+fn char_width(c: char, size: f32) -> f32 {
+    WIDTHS.with_borrow_mut(|cache| {
+        *cache.entry((c, size.to_bits())).or_insert_with(|| {
+            let mut buffer = [0; 4];
+            Paragraph::with_text(core_text::Text {
+                content: c.encode_utf8(&mut buffer),
+                bounds: Size::INFINITE,
+                size: size.into(),
+                line_height: Default::default(),
+                font: crate::font(),
+                align_x: core_text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: core_text::Shaping::Advanced,
+                wrapping: core_text::Wrapping::None,
+            })
+            .min_width()
+            .max(if c == ' ' { size * 0.25 } else { 0.0 })
+        })
+    })
+}
+
+fn text_width(s: &str, size: f32) -> f32 {
+    s.chars().map(|c| char_width(c, size)).sum()
+}
+
+fn printable(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
+}
+
+/// Shortens in the middle, so the extension stays readable.
+fn shorten(name: &str, width: f32, size: f32) -> String {
+    let name = printable(name);
+    if text_width(&name, size) <= width {
+        return name;
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let room = width - char_width('…', size);
+    let mut tail = chars.len();
+    let mut used = 0.0;
+    while tail > 0 && used + char_width(chars[tail - 1], size) <= room * 0.36 {
+        tail -= 1;
+        used += char_width(chars[tail], size);
+    }
+    let mut head = 0;
+    while head < tail && used + char_width(chars[head], size) <= room {
+        used += char_width(chars[head], size);
+        head += 1;
+    }
+    let mut out: String = chars[..head].iter().collect();
+    out.truncate(out.trim_end().len());
+    out.push('…');
+    out.extend(&chars[tail..]);
+    out
+}
+
+fn two_lines(name: &str, width: f32, size: f32) -> String {
+    let name = printable(name);
+    if text_width(&name, size) <= width {
+        return name;
+    }
+    let mut used = 0.0;
+    let mut end = 0;
+    let mut soft = None;
+    for (at, c) in name.char_indices() {
+        used += char_width(c, size);
+        if used > width {
+            break;
+        }
+        end = at + c.len_utf8();
+        if matches!(c, ' ' | '-' | '_' | '.' | ',' | ')') && at > 0 {
+            soft = Some((end, used));
+        }
+    }
+    let cut = match soft {
+        Some((at, w)) if w > width * 0.4 => at,
+        _ => end,
+    };
+    let (first, rest) = name.split_at(cut);
+    format!("{}\n{}", first.trim_end(), shorten(rest, width, size))
+}
+
+/// The text engine does not synthesize weights or find them in variable fonts,
+/// so this picks a bold face that really exists, or stays with the normal one.
+fn bold() -> iced::Font {
+    use iced::font::{Family, Weight};
+    static BOLD: std::sync::OnceLock<iced::Font> = std::sync::OnceLock::new();
+    *BOLD.get_or_init(|| {
+        let base = crate::font();
+        let Family::Name(family) = base.family else { return base };
+        let mut system = iced::advanced::graphics::text::font_system().write().expect("font system");
+        let faces: Vec<_> = system.raw().db().faces().collect();
+        let names: &[&'static str] = if family == "Adwaita Sans" { &[family, "Inter"] } else { &[family] };
+        for name in names {
+            for (number, weight) in [(600, Weight::Semibold), (700, Weight::Bold), (500, Weight::Medium)] {
+                if faces.iter().any(|f| f.weight.0 == number && f.families.iter().any(|(n, _)| n == name)) {
+                    return iced::Font { family: Family::Name(name), weight, ..base };
+                }
+            }
+        }
+        base
+    })
+}
+
+fn sym<'a>(name: &'static str, size: f32, color: Color) -> El<'a> {
+    svg(symbol(name)).width(size).height(size).style(move |_, _| svg::Style { color: Some(color) }).into()
+}
+
+fn flat(p: &Palette, on: bool, radius: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
+    let (idle, hover, pressed, fg, muted) =
+        (if on { p.pressed() } else { Color::TRANSPARENT }, p.hover(), p.pressed(), p.text, p.muted);
+    move |_, status| button::Style {
+        background: Some(Background::Color(match status {
+            button::Status::Hovered if !on => hover,
+            button::Status::Pressed => pressed,
+            _ => idle,
+        })),
+        text_color: if status == button::Status::Disabled { alpha(muted, 0.5) } else { fg },
+        border: border::rounded(radius),
+        ..Default::default()
+    }
+}
+
+fn filled(color: Color, fg: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: Some(Background::Color(match status {
+            button::Status::Hovered => mix(color, Color::WHITE, 0.1),
+            button::Status::Pressed => mix(color, Color::BLACK, 0.12),
+            button::Status::Disabled => alpha(color, 0.4),
+            button::Status::Active => color,
+        })),
+        text_color: fg,
+        border: border::rounded(9),
+        ..Default::default()
+    }
+}
+
+fn card(p: &Palette) -> impl Fn(&iced::Theme) -> container::Style + use<> {
+    let (bg, fg, line) = (p.surface, p.text, p.border());
+    move |_| container::Style {
+        background: Some(bg.into()),
+        text_color: Some(fg),
+        border: Border { color: line, width: 1.0, radius: 13.0.into() },
+        shadow: Shadow { color: alpha(Color::BLACK, 0.32), offset: Vector::new(0.0, 5.0), blur_radius: 22.0 },
+        ..Default::default()
+    }
+}
+
+fn tinted(color: Color, radius: f32) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(color.into()),
+        border: border::rounded(radius),
+        ..Default::default()
+    }
+}
+
+fn input(p: &Palette, boxed: bool) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style + use<> {
+    let (bg, fg, muted, accent, selection) =
+        (p.hover(), p.text, p.muted, p.accent, alpha(p.accent, 0.4));
+    move |_, status| {
+        let focused = matches!(status, text_input::Status::Focused { .. });
+        text_input::Style {
+            background: if boxed { bg.into() } else { Color::TRANSPARENT.into() },
+            border: Border {
+                color: if focused { accent } else { Color::TRANSPARENT },
+                width: if focused { 2.0 } else { 0.0 },
+                radius: 9.0.into(),
+            },
+            icon: muted,
+            placeholder: muted,
+            value: fg,
+            selection,
+        }
+    }
+}
+
+fn scroll_style(p: &Palette) -> impl Fn(&iced::Theme, scrollable::Status) -> scrollable::Style + use<> {
+    let (idle, active) = (alpha(p.text, 0.22), alpha(p.text, 0.45));
+    let surface = p.surface;
+    move |theme, status| {
+        let mut style = scrollable::default(theme, status);
+        let hot = !matches!(status, scrollable::Status::Active { .. })
+            && matches!(
+                status,
+                scrollable::Status::Hovered { is_vertical_scrollbar_hovered: true, .. }
+                    | scrollable::Status::Dragged { .. }
+            );
+        for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+            rail.background = None;
+            rail.scroller.background = if hot { active.into() } else { idle.into() };
+            rail.scroller.border = border::rounded(4);
+        }
+        style.container = container::Style::default();
+        style.auto_scroll.background = surface.into();
+        style
+    }
+}
+
+fn thin() -> scrollable::Direction {
+    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(6).scroller_width(6).margin(3))
+}
+
+fn header_button<'a>(p: &Palette, name: &'static str, on: bool, message: Option<Message>) -> El<'a> {
+    let color = if message.is_some() { p.text } else { alpha(p.muted, 0.45) };
+    button(center(sym(name, 18.0, color))).width(34).height(34).padding(0).style(flat(p, on, 9.0)).on_press_maybe(message).into()
+}
+
+pub fn view(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let mut main = column![header(app)];
+    if app.tabs.len() > 1 {
+        main = main.push(tabs(app));
+    }
+    if app.tab().location == Location::Trash {
+        main = main.push(banner(app));
+    }
+    if app.tab().mode == Mode::List {
+        main = main.push(list_head(app));
+    }
+    main = main.push(stack![pane(app), status(app)].width(Length::Fill).height(Length::Fill));
+    let background = alpha(p.background, app.config.window.opacity);
+    let content = container(main).width(Length::Fill).height(Length::Fill).style(tinted(background, 0.0));
+    let base: El<'_> =
+        if app.sidebar_visible() { row![sidebar(app), content].into() } else { row![space(), content].into() };
+
+    let none = || -> El<'_> { space().into() };
+    stack![
+        base,
+        ghost(app).unwrap_or_else(none),
+        suggestions(app).unwrap_or_else(none),
+        toast(app).unwrap_or_else(none),
+        app.menu.as_ref().map_or_else(none, |m| menu(app, m)),
+        app.dialog.as_ref().map_or_else(none, |d| dialog(app, d)),
+    ]
+    .into()
+}
+
+fn header(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let tab = app.tab();
+    let mut bar = row![].spacing(4).align_y(Alignment::Center);
+    bar = bar
+        .push(header_button(p, "back", false, (!tab.back.is_empty()).then_some(Message::Act(Action::Back))))
+        .push(header_button(p, "forward", false, (!tab.forward.is_empty()).then_some(Message::Act(Action::Forward))))
+        .push(space().width(4))
+        .push(if tab.search.is_some() { search_bar(app) } else { path_bar(app) })
+        .push(space().width(4))
+        .push(header_button(p, "terminal", false, tab.location.path().map(|_| Message::Act(Action::Terminal))));
+    if !app.sidebar_visible() {
+        bar = bar.push(header_button(p, "search", tab.search.is_some(), Some(search_message(app))));
+    }
+    let (icon, other) = match tab.mode {
+        Mode::Grid => ("list", Action::ViewList),
+        Mode::List => ("grid", Action::ViewGrid),
+    };
+    let toggle = row![
+        button(center(sym(icon, 18.0, p.text))).width(34).height(34).padding(0).style(flat(p, false, 9.0)).on_press(Message::Act(other)),
+        button(center(sym("down", 12.0, p.muted))).width(20).height(34).padding(0).style(flat(p, false, 9.0)).on_press(Message::ViewMenu),
+    ];
+    bar = bar.push(toggle);
+    if !app.sidebar_visible() {
+        bar = bar.push(header_button(p, "menu", false, Some(Message::MainMenu)));
+    }
+    container(bar).height(HEADER).padding([0, 8]).align_y(Alignment::Center).into()
+}
+
+fn search_message(app: &App) -> Message {
+    if app.tab().search.is_some() {
+        Message::Go(app.tab().location.clone())
+    } else {
+        Message::Act(Action::Search)
+    }
+}
+
+fn bar_box<'a>(p: &Palette, content: impl Into<El<'a>>) -> El<'a> {
+    container(content).width(Length::Fill).height(34).align_y(Alignment::Center).style(tinted(p.hover(), 9.0)).into()
+}
+
+fn search_bar(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let title = app.tab().location.title();
+    let placeholder = format!("Search in {title}");
+    bar_box(
+        p,
+        row![
+            space().width(10),
+            sym("search", 16.0, p.muted),
+            text_input(&placeholder, app.tab().search.as_deref().unwrap_or_default())
+                .id(SEARCH_INPUT)
+                .on_input(Message::SearchEdit)
+                .on_submit(Message::Act(Action::Open))
+                .size(app.config.font.size)
+                .padding([6, 8])
+                .style(|t, s| {
+                    let mut style = input(p, false)(t, s);
+                    style.border = Border::default();
+                    style
+                }),
+            button(center(sym("close", 14.0, p.muted)))
+                .width(26)
+                .height(26)
+                .padding(0)
+                .style(flat(p, false, 7.0))
+                .on_press(Message::Go(app.tab().location.clone())),
+            space().width(4),
+        ]
+        .align_y(Alignment::Center),
+    )
+}
+
+fn path_bar(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    if let Some(edit) = &app.path_edit {
+        return text_input("Type a path", &edit.text)
+            .id(PATH_INPUT)
+            .on_input(Message::PathEdit)
+            .on_submit(Message::PathSubmit)
+            .size(size)
+            .padding([7, 12])
+            .width(Length::Fill)
+            .style(input(p, true))
+            .into();
+    }
+    let edit = Message::Act(Action::Location);
+    let Some(path) = app.tab().location.path() else {
+        let content = row![sym("trash", 16.0, p.text), text("Trash").size(size).font(bold())]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        return bar_box(p, container(content).padding([0, 12]));
+    };
+    let home = places::home();
+    let mut crumbs = Vec::new();
+    let mut at = Some(path);
+    while let Some(current) = at {
+        crumbs.push((places::display_name(current), current.to_path_buf()));
+        if current == home {
+            break;
+        }
+        at = current.parent();
+    }
+    let mut room = app.size.width - app.sidebar_width() - 250.0;
+    let mut shown = Vec::new();
+    for (index, (name, path)) in crumbs.into_iter().enumerate() {
+        let name = shorten(&name, if index == 0 { 280.0 } else { 160.0 }, size);
+        let width = text_width(&name, size) + 34.0;
+        if index > 0 && width > room {
+            shown.push(("…".to_string(), path));
+            break;
+        }
+        room -= width;
+        shown.push((name, path));
+    }
+    let count = shown.len();
+    let mut bar = row![].align_y(Alignment::Center);
+    for (index, (name, path)) in shown.into_iter().rev().enumerate() {
+        let last = index + 1 == count;
+        if index > 0 {
+            bar = bar.push(text("/").size(size).color(alpha(p.muted, 0.6)));
+        }
+        let color = if last { p.text } else { p.muted };
+        let mut label = row![].spacing(6).align_y(Alignment::Center);
+        if path == home {
+            label = label.push(sym("home", 15.0, color));
+        } else if path.parent().is_none() {
+            label = label.push(sym("drive", 15.0, color));
+        }
+        label = label.push(
+            text(name).size(size).color(color).font(if last { bold() } else { crate::font() }).wrapping(text::Wrapping::None),
+        );
+        let spot = Spot::Dir(path.clone());
+        let target = app.over.as_ref() == Some(&spot);
+        let crumb = button(label)
+            .padding([5, 9])
+            .style(flat(p, target, 7.0))
+            .on_press(if last { edit.clone() } else { Message::Go(Location::Dir(path)) });
+        bar = bar.push(drop_spot(app, crumb.into(), spot));
+    }
+    let rest = hit(space().width(Length::Fill).height(Length::Fill), move |pointer| {
+        matches!(pointer, Pointer::Press { button: mouse::Button::Left, .. }).then(|| edit.clone())
+    });
+    bar_box(p, row![space().width(3), bar, rest].align_y(Alignment::Center))
+}
+
+/// Makes a widget outside the file view accept dragged files.
+fn drop_spot<'a>(app: &App, content: El<'a>, spot: Spot) -> El<'a> {
+    let dragging = matches!(app.drag, Drag::Items { .. });
+    let current = app.over.as_ref() == Some(&spot);
+    hit(content, move |pointer| match pointer {
+        Pointer::Move(_) if dragging && !current => Some(Message::Over(Some(spot.clone()))),
+        Pointer::Leave if dragging && current => Some(Message::Over(None)),
+        _ => None,
+    })
+}
+
+fn tabs(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let width = (app.size.width - app.sidebar_width() - 16.0) / app.tabs.len() as f32 - 4.0;
+    let bar = row(app.tabs.iter().enumerate().map(|(index, tab)| {
+        let active = index == app.active;
+        let color = if active { p.text } else { p.muted };
+        let close = button(center(sym("close", 12.0, p.muted)))
+            .width(22)
+            .height(22)
+            .padding(0)
+            .style(flat(p, false, 6.0))
+            .on_press(Message::CloseTab(index));
+        let label = text(shorten(&tab.location.title(), (width - 64.0).max(10.0), size)).size(size).color(color);
+        let content = row![space().width(26), center(label), close, space().width(4)].align_y(Alignment::Center);
+        let body = container(content).width(Length::Fill).height(32).style(tinted(
+            if active { p.pressed() } else { p.hover() },
+            9.0,
+        ));
+        hit(body, move |pointer| match pointer {
+            Pointer::Press { button: mouse::Button::Left, .. } if !active => Some(Message::Tab(index)),
+            Pointer::Press { button: mouse::Button::Middle, .. } => Some(Message::CloseTab(index)),
+            _ => None,
+        })
+    }))
+    .spacing(4);
+    container(bar).height(TABS).padding(Padding { top: 2.0, right: 8.0, bottom: 6.0, left: 8.0 }).into()
+}
+
+fn banner(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let restore = (!app.tab().selected.is_empty()).then_some(Message::Restore);
+    let empty = (!app.tab().entries.is_empty()).then_some(Message::Act(Action::EmptyTrash));
+    let content = row![
+        text("Items in the trash can be restored").size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
+        button(text("Restore").size(size)).padding([6, 14]).style(flat(p, restore.is_some(), 9.0)).on_press_maybe(restore),
+        button(text("Empty Trash…").size(size)).padding([6, 14]).style(filled(p.danger, p.background)).on_press_maybe(empty),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    container(content)
+        .height(BANNER)
+        .padding(Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 22.0 })
+        .align_y(Alignment::Center)
+        .into()
+}
+
+struct Columns {
+    size: f32,
+    kind: f32,
+    modified: f32,
+}
+
+fn columns(app: &App) -> Columns {
+    let width = app.pane_size().width;
+    let unit = app.config.font.size / 14.0;
+    Columns {
+        size: if width > 420.0 { 90.0 * unit } else { 0.0 },
+        kind: if width > 720.0 { 110.0 * unit } else { 0.0 },
+        modified: if width > 560.0 { 140.0 * unit } else { 0.0 },
+    }
+}
+
+fn list_head(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let tab = app.tab();
+    let widths = columns(app);
+    let head = |label: &'static str, sort: Sort, width: Length| {
+        let mut content = row![text(label).size(app.config.font.size - 1.0).color(p.muted).font(bold())]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        if tab.sort == sort {
+            content = content.push(sym(if tab.descending { "down" } else { "up" }, 11.0, p.muted));
+        }
+        button(content).padding([5, 8]).width(width).style(flat(p, false, 7.0)).on_press(Message::SortBy(sort))
+    };
+    let mut bar = row![head("Name", Sort::Name, Length::Fill)];
+    for (label, sort, width) in [
+        ("Size", Sort::Size, widths.size),
+        ("Type", Sort::Type, widths.kind),
+        ("Modified", Sort::Modified, widths.modified),
+    ] {
+        if width > 0.0 {
+            bar = bar.push(head(label, sort, Length::Fixed(width)));
+        }
+    }
+    container(bar).height(LIST_HEAD).padding([0, PAD as u16]).into()
+}
+
+fn pane(app: &App) -> El<'_> {
+    let tab = app.tab();
+    let geo = app.geometry();
+    let content: El<'_> = if let Some(error) = &tab.error {
+        empty(app, if error.contains("permission") { "lock" } else { "warning" }, error)
+    } else if tab.shown.is_empty() {
+        let (icon, label) = if tab.searching {
+            ("search", "Searching…")
+        } else if tab.search.is_some() {
+            ("search", "Nothing found")
+        } else if tab.loading {
+            ("folder", "Loading…")
+        } else if tab.location == Location::Trash {
+            ("trash", "Trash is empty")
+        } else {
+            ("folder", "Folder is empty")
+        };
+        empty(app, icon, label)
+    } else {
+        files(app, geo)
+    };
+    let (scroll, hovered, ctrl) = (tab.scroll, app.hovered, app.mods.control());
+    let active = !matches!(app.drag, Drag::None);
+    let blocked = app.over.is_some() && active;
+    hit(content, move |pointer| match pointer {
+        Pointer::Move(_) if active => Some(Message::Pane(pointer)),
+        Pointer::Move(at) => {
+            let under = geo.at(Point::new(at.x, at.y + scroll));
+            (under != hovered).then_some(Message::Hover(under))
+        }
+        Pointer::Leave if hovered.is_none() && !blocked => None,
+        Pointer::Wheel(_) if !ctrl => None,
+        _ => Some(Message::Pane(pointer)),
+    })
+}
+
+fn empty<'a>(app: &App, icon: &'static str, label: &'a str) -> El<'a> {
+    let p = &app.palette;
+    let faint = alpha(p.muted, 0.7);
+    center(
+        column![sym(icon, 88.0, alpha(p.muted, 0.45)), text(label).size(app.config.font.size + 5.0).font(bold()).color(faint)]
+            .spacing(14)
+            .align_x(Alignment::Center),
+    )
+    .into()
+}
+
+fn files(app: &App, geo: Geometry) -> El<'_> {
+    let tab = app.tab();
+    let rows = geo.visible_rows(tab.scroll);
+    let mut body = column![space().height(geo.row_top(rows.start))];
+    for at in rows.clone() {
+        if geo.list {
+            body = body.push(list_row(app, geo, at));
+            continue;
+        }
+        let range = at * geo.cols..((at + 1) * geo.cols).min(geo.count);
+        body = body.push(row(range.map(|index| cell(app, geo, index))).height(geo.cell.height));
+    }
+    let below = geo.height() - geo.row_top(rows.end);
+    body = body.push(space().height(below.max(0.0)));
+    let body = container(body).padding([0, PAD as u16]).width(Length::Fill);
+    let layer: El<'_> = match &app.drag {
+        Drag::Band { from, to, .. } if from.distance(*to) > 3.0 => {
+            let area = app::band(*from, *to);
+            let accent = app.palette.accent;
+            let x = area.x.max(0.0);
+            let y = area.y.max(0.0);
+            let width = (area.x + area.width).min(geo.view.width) - x;
+            let height = (area.y + area.height).min(geo.height()) - y;
+            let frame = container(space()).width(width.max(0.0)).height(height.max(0.0)).style(move |_| container::Style {
+                background: Some(alpha(accent, 0.16).into()),
+                border: Border { color: alpha(accent, 0.7), width: 1.0, radius: 6.0.into() },
+                ..Default::default()
+            });
+            pin(frame).x(x).y(y).into()
+        }
+        _ => space().into(),
+    };
+    scrollable(stack![body, layer])
+        .id(FILES)
+        .direction(thin())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .on_scroll(|view| Message::Scrolled(view.absolute_offset().y))
+        .style(scroll_style(&app.palette))
+        .into()
+}
+
+fn picture<'a>(app: &App, entry: &Entry, size: f32) -> El<'a> {
+    let big = size >= 40.0;
+    let thumb = if big || app.tab().mode == Mode::List {
+        app.thumbs.get(&(entry.path.clone(), entry.mtime)).cloned().flatten()
+    } else {
+        None
+    };
+    let hidden = entry.hidden() || app.clip.as_ref().is_some_and(|c| c.cut && c.paths.contains(&entry.path));
+    let opacity: f32 = if hidden { 0.5 } else { 1.0 };
+    let art: El<'a> = match (thumb, app.icons.get(entry)) {
+        (Some(handle), _) => image(handle)
+            .width(Length::Shrink)
+            .height(Length::Shrink)
+            .content_fit(iced::ContentFit::ScaleDown)
+            .border_radius(if big { 6.0 } else { 3.0 })
+            .opacity(opacity)
+            .into(),
+        (None, Icon::Svg(handle)) => svg(handle).width(size).height(size).opacity(opacity).into(),
+        (None, Icon::Image(handle)) => image(handle).width(size).height(size).opacity(opacity).into(),
+    };
+    let framed = center(art).width(size).height(size).padding(0);
+    if entry.link {
+        let p = &app.palette;
+        let badge_size = (size * 0.3).clamp(10.0, 24.0);
+        let badge = container(sym("link", badge_size * 0.7, p.text)).center(badge_size).style(tinted(p.surface, 5.0));
+        stack![
+            framed,
+            container(badge).width(size).height(size).align_x(Alignment::End).align_y(Alignment::End)
+        ]
+        .into()
+    } else {
+        framed.into()
+    }
+}
+
+fn item_style(app: &App, index: usize) -> impl Fn(&iced::Theme) -> container::Style + use<> {
+    let p = &app.palette;
+    let tab = app.tab();
+    let selected = tab.selected.contains(&tab.shown[index].path);
+    let hovered = app.hovered == Some(index) && matches!(app.drag, Drag::None | Drag::Pressed { .. });
+    let target = matches!(&app.drag, Drag::Items { target: Some(at), .. } if *at == index);
+    let cursor = tab.cursor == Some(index) && !selected && !tab.selected.is_empty();
+    let background = if target {
+        alpha(p.accent, 0.5)
+    } else if selected {
+        p.selection()
+    } else if hovered {
+        p.hover()
+    } else {
+        Color::TRANSPARENT
+    };
+    let line = if target || cursor { p.accent } else { Color::TRANSPARENT };
+    let radius = if tab.mode == Mode::Grid { 11.0 } else { 8.0 };
+    move |_| container::Style {
+        background: Some(background.into()),
+        border: Border { color: line, width: if line.a > 0.0 { 1.5 } else { 0.0 }, radius: radius.into() },
+        ..Default::default()
+    }
+}
+
+fn cell(app: &App, geo: Geometry, index: usize) -> El<'_> {
+    let entry = &app.tab().shown[index];
+    let size = app.config.font.size - 0.5;
+    let label = two_lines(&entry.name, geo.cell.width - 20.0, size);
+    let color = if entry.hidden() { app.palette.muted } else { app.palette.text };
+    let content = column![
+        picture(app, entry, app.zoom),
+        text(label)
+            .size(size)
+            .line_height(text::LineHeight::Absolute(app.line().into()))
+            .color(color)
+            .align_x(Alignment::Center)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .width(Length::Fill)
+    .align_x(Alignment::Center);
+    let body = container(content).width(Length::Fill).height(Length::Fill).padding([8, 4]).clip(true).style(item_style(app, index));
+    container(body).width(geo.cell.width).height(geo.cell.height).padding(3).into()
+}
+
+fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
+    let p = &app.palette;
+    let entry = &app.tab().shown[index];
+    let size = app.config.font.size;
+    let widths = columns(app);
+    let icon = (app.line() * 1.3).round();
+    let room = geo.cell.width - widths.size - widths.kind - widths.modified - icon - 34.0;
+    let color = if entry.hidden() { p.muted } else { p.text };
+    let mut content = row![
+        space().width(8),
+        picture(app, entry, icon),
+        space().width(10),
+        text(shorten(&entry.name, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
+    ]
+    .align_y(Alignment::Center);
+    let size_text = if entry.dir { "—".into() } else { human_size(entry.size) };
+    for (value, width) in [
+        (size_text, widths.size),
+        (entry.kind(), widths.kind),
+        (human_time(entry.mtime), widths.modified),
+    ] {
+        if width > 0.0 {
+            content = content.push(
+                container(text(shorten(&value, width - 12.0, size - 1.0)).size(size - 1.0).color(p.muted).wrapping(text::Wrapping::None))
+                    .width(width)
+                    .padding([0, 8]),
+            );
+        }
+    }
+    container(content).width(Length::Fill).height(geo.cell.height).align_y(Alignment::Center).style(item_style(app, index)).into()
+}
+
+fn place<'a>(
+    app: &App,
+    icon: &'static str,
+    name: &str,
+    location: Location,
+    device: Option<(String, bool)>,
+) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let unmounted = device.as_ref().is_some_and(|d| !d.1);
+    let active = app.tab().location == location && !unmounted;
+    let spot = match &location {
+        Location::Dir(path) => Spot::Dir(path.clone()),
+        Location::Trash => Spot::Trash,
+    };
+    let target = app.over.as_ref() == Some(&spot) && matches!(app.drag, Drag::Items { .. });
+    let color = if unmounted { p.muted } else { p.text };
+    let room = app.sidebar_width() - if device.is_some() { 92.0 } else { 66.0 };
+    let mut content = row![
+        sym(icon, 17.0, color),
+        text(shorten(name, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None)
+    ]
+    .spacing(11)
+    .height(Length::Fill)
+    .align_y(Alignment::Center);
+    if let Some((device, true)) = &device {
+        content = content.push(
+            button(center(sym("eject", 14.0, p.muted)))
+                .width(24)
+                .height(24)
+                .padding(0)
+                .style(flat(p, false, 6.0))
+                .on_press(Message::Unmount(device.clone())),
+        );
+    }
+    let body = button(content)
+        .padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: 11.0 })
+        .height((app.line() * 1.9).round())
+        .width(Length::Fill)
+        .style(if target { flat_target(p) } else { Box::new(flat(p, active, 8.0)) });
+    let dragging = matches!(app.drag, Drag::Items { .. });
+    let over = app.over.as_ref() == Some(&spot);
+    let device = device.map(|d| d.0);
+    hit(body, move |pointer| match pointer {
+        Pointer::Press { .. } => {
+            Some(Message::Place { location: location.clone(), device: device.clone(), pointer })
+        }
+        Pointer::Move(_) if dragging && !over && !unmounted => Some(Message::Over(Some(spot.clone()))),
+        Pointer::Leave if dragging && over => Some(Message::Over(None)),
+        _ => None,
+    })
+}
+
+type ButtonStyle = Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>;
+
+fn flat_target(p: &Palette) -> ButtonStyle {
+    let (bg, fg) = (alpha(p.accent, 0.5), p.text);
+    Box::new(move |_, _| button::Style {
+        background: Some(bg.into()),
+        text_color: fg,
+        border: border::rounded(8),
+        ..Default::default()
+    })
+}
+
+fn sidebar(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let dir = |path: &std::path::Path| Location::Dir(path.to_path_buf());
+    let head = row![
+        header_button(p, "search", app.tab().search.is_some(), Some(search_message(app))),
+        center(text("Files").size(app.config.font.size + 1.0).font(bold()).color(p.text)),
+        header_button(p, "menu", false, Some(Message::MainMenu)),
+    ]
+    .align_y(Alignment::Center);
+    let mut list = column![place(app, "home", "Home", dir(&places::home()), None)].spacing(2);
+    for item in &app.user_dirs {
+        if app.bookmarks.iter().any(|b| b.path == item.path) {
+            continue;
+        }
+        list = list.push(place(app, item.icon, &places::display_name(&item.path), dir(&item.path), None));
+    }
+    list = list.push(place(app, "trash", "Trash", Location::Trash, None));
+    let line = || container(space()).width(Length::Fill).height(1).style(tinted(p.border(), 0.0));
+    if !app.bookmarks.is_empty() {
+        list = list.push(container(line()).padding([6, 8]));
+        for item in &app.bookmarks {
+            let icon = app.user_dirs.iter().find(|d| d.path == item.path).map_or("folder", |d| d.icon);
+            list = list.push(place(app, icon, &item.name, dir(&item.path), None));
+        }
+    }
+    list = list.push(container(line()).padding([6, 8]));
+    list = list.push(place(app, "drive", "Filesystem", dir(std::path::Path::new("/")), None));
+    for drive in &app.drives {
+        let path = drive.mount.clone().unwrap_or_default();
+        let device = Some((drive.device.clone(), drive.mount.is_some()));
+        list = list.push(place(app, "drive", &drive.name, Location::Dir(path), device));
+    }
+    let background = alpha(p.sidebar, app.config.window.sidebar_opacity);
+    let body = scrollable(container(list).padding(Padding { top: 4.0, right: 8.0, bottom: 10.0, left: 8.0 }))
+        .direction(thin())
+        .height(Length::Fill)
+        .style(scroll_style(p));
+    container(column![container(head).height(HEADER).padding([0, 8]).align_y(Alignment::Center), body])
+        .width(app.sidebar_width())
+        .height(Length::Fill)
+        .style(tinted(background, 0.0))
+        .into()
+}
+
+fn status(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size - 1.0;
+    let mut cards = column![].spacing(8).align_x(Alignment::End);
+    for op in app.operations.iter().filter(|o| o.visible) {
+        let content = row![
+            column![
+                text(shorten(&format!("{} {}", op.label, op.name), 250.0, size)).size(size),
+                progress_bar(0.0..=1.0, op.progress).girth(5).style(|_| progress_bar::Style {
+                    background: p.hover().into(),
+                    bar: p.accent.into(),
+                    border: border::rounded(3),
+                }),
+            ]
+            .spacing(8)
+            .width(260),
+            button(center(sym("close", 13.0, p.muted)))
+                .width(28)
+                .height(28)
+                .padding(0)
+                .style(flat(p, false, 8.0))
+                .on_press(Message::Cancel(op.id)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        cards = cards.push(container(content).padding([10, 12]).style(card(p)));
+    }
+    if let Some(label) = summary(app) {
+        cards = cards.push(container(text(label).size(size)).padding([6, 12]).style(card(p)));
+    }
+    container(cards)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(12)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
+        .into()
+}
+
+fn summary(app: &App) -> Option<String> {
+    let entries = app.selection();
+    let size: u64 = entries.iter().map(|e| e.size).sum();
+    let only_dirs = entries.iter().all(|e| e.dir);
+    let searching = app.tab().searching;
+    match entries.as_slice() {
+        [] if searching && !app.tab().shown.is_empty() => Some("Searching…".into()),
+        [] => None,
+        [one] if one.dir => Some(format!("\"{}\" selected", shorten(&one.name, 320.0, app.config.font.size))),
+        [one] => Some(format!(
+            "\"{}\" selected ({})",
+            shorten(&one.name, 320.0, app.config.font.size),
+            human_size(one.size)
+        )),
+        many if only_dirs => Some(format!("{} folders selected", many.len())),
+        many => Some(format!("{} items selected ({})", many.len(), human_size(size))),
+    }
+}
+
+fn ghost(app: &App) -> Option<El<'_>> {
+    let Drag::Items { paths, at, .. } = &app.drag else { return None };
+    let p = &app.palette;
+    let label = match paths.as_slice() {
+        [one] => shorten(&one.file_name().unwrap_or_default().to_string_lossy(), 200.0, app.config.font.size),
+        many => format!("{} items", many.len()),
+    };
+    let pane = app.pane_size();
+    let origin = Point::new(app.size.width - pane.width, app.size.height - pane.height);
+    let pill = container(text(label).size(app.config.font.size).color(p.on_accent))
+        .padding([5, 11])
+        .style(tinted(p.accent, 8.0));
+    Some(pin(pill).x((origin.x + at.x + 14.0).max(0.0)).y((origin.y + at.y + 10.0).max(0.0)).into())
+}
+
+fn suggestions(app: &App) -> Option<El<'_>> {
+    let edit = app.path_edit.as_ref().filter(|e| !e.suggestions.is_empty())?;
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let height = (app.line() * 1.75).round();
+    let first = edit.selected.map_or(0, |i| i.saturating_sub(7));
+    let mut list = column![];
+    for (index, item) in edit.suggestions.iter().enumerate().skip(first).take(8) {
+        let name = item.trim_end_matches('/').rsplit('/').next().unwrap_or(item);
+        let folder = item.ends_with('/');
+        let icon = sym(if folder { "folder" } else { "documents" }, 15.0, p.muted);
+        let label = text(shorten(name, 400.0, size)).size(size).wrapping(text::Wrapping::None);
+        list = list.push(
+            button(row![icon, label].spacing(10).height(Length::Fill).align_y(Alignment::Center))
+                .width(Length::Fill)
+                .height(height)
+                .padding([0, 10])
+                .style(flat(p, edit.selected == Some(index), 7.0))
+                .on_press(Message::PathPick(index)),
+        );
+    }
+    let x = app.sidebar_width() + 88.0;
+    let width = (app.size.width - x - 110.0).clamp(160.0, 520.0);
+    let body = container(list).padding(5).width(width).style(card(p));
+    Some(pin(opaque(body)).x(x).y(HEADER - 4.0).into())
+}
+
+fn toast(app: &App) -> Option<El<'_>> {
+    let toast = app.toast.as_ref()?;
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let mut content = row![].spacing(12).align_y(Alignment::Center);
+    if toast.error {
+        content = content.push(sym("warning", 17.0, p.danger));
+    }
+    content = content.push(container(text(&toast.text).size(size)).max_width(460));
+    if toast.undo {
+        content = content.push(
+            button(text("Undo").size(size).font(bold())).padding([5, 12]).style(flat(p, true, 8.0)).on_press(Message::UndoLast),
+        );
+    }
+    content = content.push(
+        button(center(sym("close", 13.0, p.muted)))
+            .width(26)
+            .height(26)
+            .padding(0)
+            .style(flat(p, false, 7.0))
+            .on_press(Message::CloseToast),
+    );
+    let body = container(content).padding(Padding { top: 8.0, right: 9.0, bottom: 8.0, left: 16.0 }).style(card(p));
+    Some(
+        container(opaque(body))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding { bottom: 22.0, left: app.sidebar_width(), ..Padding::ZERO })
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End)
+            .into(),
+    )
+}
+
+fn menu<'a>(app: &'a App, menu: &'a Menu) -> El<'a> {
+    const WIDTH: f32 = 262.0;
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let row_height = (app.line() * 1.65).round();
+    let has_checks = menu.items.iter().any(|i| matches!(i, MenuItem::Entry { checked: Some(_), .. }));
+    let mut height = 12.0;
+    let mut list = column![];
+    for item in &menu.items {
+        match item {
+            MenuItem::Separator => {
+                height += 9.0;
+                let line = container(space()).width(Length::Fill).height(1).style(tinted(p.border(), 0.0));
+                list = list.push(container(line).height(9).padding([4, 4]));
+            }
+            MenuItem::Entry { label, hint, message, danger, checked } => {
+                height += row_height;
+                let color = if *danger { p.danger } else { p.text };
+                let mut content = row![].spacing(8).height(Length::Fill).align_y(Alignment::Center);
+                if has_checks {
+                    let mark: El<'_> =
+                        if *checked == Some(true) { sym("check", 15.0, p.accent) } else { space().width(15).into() };
+                    content = content.push(mark);
+                }
+                content = content.push(
+                    text(label).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
+                );
+                if let Some(hint) = hint {
+                    content = content.push(text(hint).size(size - 2.0).color(p.muted));
+                }
+                list = list.push(
+                    button(content)
+                        .width(Length::Fill)
+                        .height(row_height)
+                        .padding([0, 10])
+                        .style(flat(p, false, 7.0))
+                        .on_press(message.clone()),
+                );
+            }
+        }
+    }
+    let x = menu.at.x.min(app.size.width - WIDTH - 6.0).max(4.0);
+    let max = app.size.height - 12.0;
+    let y = if menu.at.y + height > app.size.height - 6.0 { app.size.height - height - 6.0 } else { menu.at.y };
+    let body: El<'_> =
+        if height > max { scrollable(list).direction(thin()).style(scroll_style(p)).into() } else { list.into() };
+    let body = container(body).padding(6).width(WIDTH).max_height(max).style(card(p));
+    let backdrop = hit(space().width(Length::Fill).height(Length::Fill), |pointer| {
+        matches!(pointer, Pointer::Press { .. }).then_some(Message::CloseMenu)
+    });
+    stack![opaque(backdrop), pin(opaque(body)).x(x).y(y.max(4.0))].into()
+}
+
+fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let title = |label: String| text(label).size(size + 4.0).font(bold());
+    let quiet = |label: &'a str| text(label).size(size).color(p.muted);
+    let plain = |label: &'a str, message: Message| {
+        button(text(label).size(size).align_x(Alignment::Center).width(Length::Fill))
+            .width(Length::Fill)
+            .padding([9, 14])
+            .style(flat(p, true, 9.0))
+            .on_press(message)
+    };
+    let strong = |label: &'a str, color: Color, fg: Color, message: Option<Message>| {
+        button(text(label).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
+            .width(Length::Fill)
+            .padding([9, 14])
+            .style(filled(color, fg))
+            .on_press_maybe(message)
+    };
+    let field = |placeholder: &'a str, value: &str| {
+        text_input(placeholder, value)
+            .id(DIALOG_INPUT)
+            .on_input(Message::DialogText)
+            .on_submit(Message::DialogSubmit)
+            .size(size)
+            .padding([9, 12])
+            .style(input(p, true))
+    };
+    let naming = |heading: &'a str, value: &'a str, confirm: &'a str| {
+        let problem = app.name_problem(value);
+        column![
+            title(heading.into()),
+            field("Name", value),
+            text(problem.unwrap_or(" ")).size(size - 1.0).color(p.danger),
+            row![
+                plain("Cancel", Message::CloseDialog),
+                strong(confirm, p.accent, p.on_accent, problem.is_none().then_some(Message::DialogSubmit))
+            ]
+            .spacing(10)
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center)
+    };
+    let (width, body): (f32, El<'_>) = match dialog {
+        Dialog::Rename { text, .. } => (400.0, naming("Rename", text, "Rename").into()),
+        Dialog::Create { folder, text } => {
+            (400.0, naming(if *folder { "New Folder" } else { "New File" }, text, "Create").into())
+        }
+        Dialog::Delete(entries) => {
+            let heading = match entries.as_slice() {
+                [one] => format!("Delete \"{}\"?", shorten(&one.name, 260.0, size + 4.0)),
+                many => format!("Delete {} items?", many.len()),
+            };
+            (410.0, confirm(title(heading), quiet("They will be gone permanently. This cannot be undone."), plain("Cancel", Message::CloseDialog), strong("Delete", p.danger, p.background, Some(Message::DialogSubmit))))
+        }
+        Dialog::EmptyTrash => (
+            410.0,
+            confirm(
+                title("Empty the trash?".into()),
+                quiet("Everything in it will be gone permanently."),
+                plain("Cancel", Message::CloseDialog),
+                strong("Empty Trash", p.danger, p.background, Some(Message::DialogSubmit)),
+            ),
+        ),
+        Dialog::Conflict { name, dir, more, all, .. } => {
+            let (heading, note, action) = if *dir {
+                ("This folder already exists", "Merging replaces files with the same name.", "Merge")
+            } else {
+                ("This file already exists", "Replacing overwrites its contents.", "Replace")
+            };
+            let mut body = column![
+                title(heading.into()),
+                text(shorten(name, 380.0, size)).size(size),
+                quiet(note),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center);
+            if *more {
+                body = body.push(checkbox(*all).label("Do this for all conflicts").text_size(size).on_toggle(Message::AnswerAll));
+            }
+            body = body.push(space().height(4)).push(
+                row![
+                    plain("Cancel", Message::Answer(Answer::Cancel)),
+                    plain("Skip", Message::Answer(Answer::Skip)),
+                    plain("Keep Both", Message::Answer(Answer::KeepBoth)),
+                    strong(action, p.danger, p.background, Some(Message::Answer(Answer::Replace))),
+                ]
+                .spacing(8),
+            );
+            (500.0, body.into())
+        }
+        Dialog::Properties { entries, size: total } => (430.0, properties(app, entries, *total)),
+        Dialog::OpenWith { files, apps, filter } => {
+            let mut list = column![].spacing(2);
+            for item in apps.iter().filter(|a| app::matches_filter(&a.name, filter)).take(60) {
+                let mark: El<'_> =
+                    if item.suggested { sym("star", 14.0, p.accent) } else { space().width(14).into() };
+                list = list.push(
+                    button(row![mark, text(&item.name).size(size)].spacing(10).align_y(Alignment::Center))
+                        .width(Length::Fill)
+                        .padding([8, 10])
+                        .style(flat(p, false, 8.0))
+                        .on_press(Message::Launch(item.clone(), files.clone())),
+                );
+            }
+            let body = column![
+                title("Open With".into()),
+                field("Search applications", filter),
+                scrollable(list).height(320).direction(thin()).style(scroll_style(p)),
+            ]
+            .spacing(12)
+            .align_x(Alignment::Center);
+            (410.0, body.into())
+        }
+        Dialog::Preferences => (620.0, preferences(app)),
+        Dialog::Shortcuts => (560.0, shortcuts(app)),
+    };
+    let width = width.min(app.size.width - 24.0);
+    let body = container(body).width(width).max_height(app.size.height - 24.0).padding(22).style(card(p));
+    let backdrop = hit(
+        container(space()).width(Length::Fill).height(Length::Fill).style(tinted(alpha(Color::BLACK, 0.35), 0.0)),
+        |pointer| matches!(pointer, Pointer::Press { .. }).then_some(Message::CloseDialog),
+    );
+    let backdrop =
+        if matches!(dialog, Dialog::Conflict { .. }) { hit(backdrop, |_| None) } else { backdrop };
+    stack![opaque(backdrop), center(opaque(body))].into()
+}
+
+fn confirm<'a>(
+    title: impl Into<El<'a>>,
+    note: impl Into<El<'a>>,
+    cancel: impl Into<El<'a>>,
+    act: impl Into<El<'a>>,
+) -> El<'a> {
+    column![title.into(), note.into(), space().height(4), row![cancel.into(), act.into()].spacing(10)]
+        .spacing(10)
+        .align_x(Alignment::Center)
+        .into()
+}
+
+fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u64)>) -> El<'a> {
+    use std::os::unix::fs::PermissionsExt;
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let line = |label: &'a str, value: String| {
+        row![
+            text(label).size(size).color(p.muted).width(100),
+            text(value).size(size).width(Length::Fill).wrapping(text::Wrapping::WordOrGlyph)
+        ]
+        .spacing(10)
+    };
+    let bytes = match total {
+        Some((bytes, 1)) => human_size(bytes),
+        Some((bytes, files)) => format!("{} in {files} files", human_size(bytes)),
+        None => "Calculating…".into(),
+    };
+    let mut body = column![].spacing(10).align_x(Alignment::Center);
+    if let [one] = entries {
+        body = body
+            .push(picture(app, one, 72.0))
+            .push(text(shorten(&one.name, 370.0, size + 3.0)).size(size + 3.0).font(bold()))
+            .push(space().height(4))
+            .push(line("Type", if one.dir { "Folder".into() } else { one.mime.into() }))
+            .push(line("Size", bytes));
+        let parent = match &one.trash {
+            Some(item) => format!("{} (before deletion)", places::pretty(&item.original_parent)),
+            None => one.path.parent().map(places::pretty).unwrap_or_default(),
+        };
+        body = body.push(line("Location", parent));
+        if one.link
+            && let Ok(target) = std::fs::read_link(&one.path)
+        {
+            body = body.push(line("Link to", target.display().to_string()));
+        }
+        body = body.push(line(if one.trash.is_some() { "Deleted" } else { "Modified" }, human_time(one.mtime)));
+        if let Ok(meta) = std::fs::metadata(&one.path) {
+            body = body.push(line("Permissions", mode_string(meta.permissions().mode())));
+        }
+    } else {
+        body = body
+            .push(text(format!("{} items", entries.len())).size(size + 4.0).font(bold()))
+            .push(line("Size", bytes));
+    }
+    body.push(space().height(4))
+        .push(
+            button(text("Close").size(size).align_x(Alignment::Center).width(Length::Fill))
+                .width(Length::Fill)
+                .padding([9, 14])
+                .style(flat(p, true, 9.0))
+                .on_press(Message::CloseDialog),
+        )
+        .into()
+}
+
+fn mode_string(mode: u32) -> String {
+    let mut out = String::new();
+    for shift in [6, 3, 0] {
+        for (bit, c) in [(4, 'r'), (2, 'w'), (1, 'x')] {
+            out.push(if mode >> shift & bit != 0 { c } else { '-' });
+        }
+    }
+    format!("{out} ({:o})", mode & 0o7777)
+}
+
+fn preferences(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let heading = |label: &'static str| text(label).size(size).font(bold()).width(Length::Fill);
+    let chip = |label: String, on: bool, message: Message| -> El<'_> {
+        let content = text(label).size(size);
+        let chip = button(content).padding([7, 13]).on_press(message);
+        if on { chip.style(filled(p.accent, p.on_accent)).into() } else { chip.style(flat(p, true, 9.0)).into() }
+    };
+    let per_row = if app.size.width > 620.0 { 4 } else { 2 };
+    let mut themes = column![].spacing(8);
+    for chunk in app.themes.chunks(per_row) {
+        let mut line = row![].spacing(8);
+        for theme in chunk {
+            line = line.push(swatch(app, theme));
+        }
+        for _ in chunk.len()..per_row {
+            line = line.push(space().width(Length::Fill));
+        }
+        themes = themes.push(line);
+    }
+    let opacity = |label: &'static str, now: f32, change: fn(f32) -> Message| {
+        let (accent, rail) = (p.accent, p.pressed());
+        row![
+            text(label).size(size).width(150),
+            slider(0.0..=1.0, now, change).step(0.01_f32).on_release(Message::SaveOpacity).style(move |_, _| slider::Style {
+                rail: slider::Rail {
+                    backgrounds: (accent.into(), rail.into()),
+                    width: 5.0,
+                    border: border::rounded(3),
+                },
+                handle: slider::Handle {
+                    shape: slider::HandleShape::Circle { radius: 8.0 },
+                    background: Color::WHITE.into(),
+                    border_width: 1.0,
+                    border_color: alpha(Color::BLACK, 0.2),
+                },
+            }),
+            text(format!("{:.0}%", now * 100.0)).size(size).color(p.muted).width(46).align_x(Alignment::End),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+    };
+    let mut icons = vec![chip("Kamina".into(), app.config.icon_theme == "kamina", Message::SetIcons("kamina".into()))];
+    icons.extend(app.icon_themes.iter().map(|name| chip(name.clone(), app.config.icon_theme == *name, Message::SetIcons(name.clone()))));
+    let toggle = |label: &'static str, on: bool, key: &'static str| {
+        checkbox(on).label(label).text_size(size).on_toggle(move |v| Message::Set("view", key, v.into()))
+    };
+    let mode = app.config.view.mode;
+    let view = row![
+        text("Open folders as").size(size).width(150),
+        chip("Grid".into(), mode == Mode::Grid, Message::Set("view", "mode", "grid".into())),
+        chip("List".into(), mode == Mode::List, Message::Set("view", "mode", "list".into())),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let content = column![
+        heading("Opacity"),
+        opacity("Background", app.config.window.opacity, Message::SetOpacity),
+        opacity("Sidebar", app.config.window.sidebar_opacity, Message::SetSidebarOpacity),
+        space().height(4),
+        heading("Theme"),
+        themes,
+        space().height(4),
+        heading("Icons"),
+        row(icons).spacing(8).wrap().vertical_spacing(8),
+        space().height(4),
+        heading("Files"),
+        view,
+        toggle("Show hidden files", app.config.view.show_hidden, "show_hidden"),
+        toggle("Folders first", app.config.view.folders_first, "folders_first"),
+        toggle("Thumbnails", app.config.view.thumbnails, "thumbnails"),
+        toggle("Open with a single click", app.config.view.single_click, "single_click"),
+    ]
+    .spacing(11)
+    .padding(Padding { right: 14.0, ..Padding::ZERO });
+    let foot = row![
+        text(places::pretty(&app.config_dir.join("config.toml"))).size(size - 1.0).color(p.muted).width(Length::Fill),
+        chip("Edit File".into(), false, Message::Act(Action::EditConfig)),
+        chip("Done".into(), true, Message::CloseDialog),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    column![
+        text("Preferences").size(size + 4.0).font(bold()),
+        scrollable(content).height(Length::Fill).direction(thin()).style(scroll_style(p)),
+        foot
+    ]
+    .spacing(14)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+fn swatch<'a>(app: &App, theme: &'a Palette) -> El<'a> {
+    let p = &app.palette;
+    let on = app.config.theme == theme.id;
+    let dot = |color: Color| container(space()).width(12).height(12).style(tinted(color, 6.0));
+    let name = text(shorten(&theme.name, 108.0, 12.0)).size(12).color(theme.text).wrapping(text::Wrapping::None);
+    let content =
+        column![name, row![dot(theme.accent), dot(theme.folder), dot(theme.danger), dot(theme.muted)].spacing(5)].spacing(8);
+    let (bg, line) = (theme.background, if on { p.accent } else { p.border() });
+    button(content)
+        .width(Length::Fill)
+        .padding([10, 11])
+        .style(move |_, status| button::Style {
+            background: Some(bg.into()),
+            border: Border {
+                color: if !on && status == button::Status::Hovered { alpha(line, 0.4) } else { line },
+                width: if on { 2.5 } else { 1.0 },
+                radius: 10.0.into(),
+            },
+            ..Default::default()
+        })
+        .on_press(Message::SetTheme(theme.id.clone()))
+        .into()
+}
+
+fn shortcuts(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let line = |label: &str, keys: Vec<String>| {
+        let mut content = row![text(label.trim_end_matches('…').to_string()).size(size).width(Length::Fill)]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for key in keys {
+            content = content.push(container(text(key).size(size - 1.5)).padding([3, 8]).style(tinted(p.hover(), 6.0)));
+        }
+        content
+    };
+    let mut list = column![].spacing(7).padding(Padding { right: 14.0, ..Padding::ZERO });
+    let mut group = "";
+    let order = ["Navigation", "Files", "View", "Window"];
+    let mut actions: Vec<_> = ACTIONS.iter().filter(|a| a.0 != Action::EmptyTrash).collect();
+    actions.sort_by_key(|a| order.iter().position(|g| *g == a.3));
+    for (action, _, label, section, _) in actions {
+        if group != *section {
+            group = section;
+            list = list.push(space().height(4)).push(text(*section).size(size).font(bold()).color(p.accent));
+        }
+        list = list.push(line(label, app.keymap.labels(Target::Action(*action))));
+    }
+    if !app.config.commands.is_empty() {
+        list = list.push(space().height(4)).push(text("Commands").size(size).font(bold()).color(p.accent));
+        for (index, command) in app.config.commands.iter().enumerate() {
+            list = list.push(line(&command.name, app.keymap.labels(Target::Command(index))));
+        }
+    }
+    column![
+        text("Keyboard Shortcuts").size(size + 4.0).font(bold()),
+        scrollable(list).height(Length::Fill).direction(thin()).style(scroll_style(p)),
+    ]
+    .spacing(12)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::stem_len;
+
+    #[test]
+    fn names_fit() {
+        let name = "a-very-long-file-name-that-goes-on-and-on-forever.tar.gz";
+        let short = shorten(name, 120.0, 14.0);
+        assert!(text_width(&short, 14.0) <= 120.0 && short.ends_with(".gz"), "{short}");
+        let label = two_lines(name, 100.0, 14.0);
+        assert_eq!(label.lines().count(), 2);
+        assert!(label.lines().all(|l| text_width(l, 14.0) <= 100.5), "{label}");
+        assert_eq!(two_lines("short", 100.0, 14.0), "short");
+        assert_eq!(stem_len(name), name.len() - 7);
+        assert_eq!(mode_string(0o755), "rwxr-xr-x (755)");
+    }
+}

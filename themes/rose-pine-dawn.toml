@@ -1,0 +1,12 @@
+name = "Rosé Pine Dawn"
+
+[colors]
+background = "#faf4ed"
+sidebar = "#f2e9e1"
+surface = "#fffaf3"
+text = "#575279"
+muted = "#797593"
+accent = "#d7827e"
+on_accent = "#faf4ed"
+folder = "#907aa9"
+danger = "#b4637a"

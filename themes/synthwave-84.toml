@@ -1,0 +1,12 @@
+name = "Synthwave '84"
+
+[colors]
+background = "#262335"
+sidebar = "#241b2f"
+surface = "#34294f"
+text = "#ffffff"
+muted = "#b6a0d8"
+accent = "#ff7edb"
+on_accent = "#241b2f"
+folder = "#36f9f6"
+danger = "#fe4450"

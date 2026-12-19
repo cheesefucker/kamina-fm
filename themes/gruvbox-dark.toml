@@ -1,0 +1,12 @@
+name = "Gruvbox Dark"
+
+[colors]
+background = "#282828"
+sidebar = "#1d2021"
+surface = "#3c3836"
+text = "#ebdbb2"
+muted = "#a89984"
+accent = "#fabd2f"
+on_accent = "#282828"
+folder = "#83a598"
+danger = "#fb4934"

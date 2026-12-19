@@ -1,0 +1,12 @@
+name = "Ayu Light"
+
+[colors]
+background = "#fcfcfc"
+sidebar = "#f3f4f5"
+surface = "#ffffff"
+text = "#5c6166"
+muted = "#7e858c"
+accent = "#f2932b"
+on_accent = "#ffffff"
+folder = "#399ee6"
+danger = "#e65050"

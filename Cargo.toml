@@ -1,0 +1,37 @@
+[package]
+name = "kamina"
+version = "0.1.0"
+edition = "2024"
+description = "A light, fast and themeable file manager"
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "wayland", "x11", "crisp", "web-colors", "tokio", "svg", "image-without-codecs", "advanced"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+tokio = { version = "1", features = ["rt", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+toml_edit = "0.23"
+notify = "8"
+trash = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+wl-clipboard-rs = "0.9"
+md5 = "0.8"
+png = "0.18"
+libc = "0.2"
+
+[dev-dependencies]
+iced_test = "0.14"
+tempfile = "3"
+
+# Only change: the surface format keeps 8 bits of alpha, see compositor.rs.
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu" }
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = true
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2

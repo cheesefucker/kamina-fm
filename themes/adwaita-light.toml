@@ -1,0 +1,12 @@
+name = "Adwaita Light"
+
+[colors]
+background = "#ffffff"
+sidebar = "#ebebed"
+surface = "#ffffff"
+text = "#2e2e33"
+muted = "#77777c"
+accent = "#3584e4"
+on_accent = "#ffffff"
+folder = "#62a0ea"
+danger = "#c30000"

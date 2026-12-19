@@ -1,0 +1,12 @@
+name = "Palenight"
+
+[colors]
+background = "#292d3e"
+sidebar = "#242837"
+surface = "#34394f"
+text = "#d0d4ea"
+muted = "#949bbd"
+accent = "#c792ea"
+on_accent = "#292d3e"
+folder = "#82aaff"
+danger = "#f07178"

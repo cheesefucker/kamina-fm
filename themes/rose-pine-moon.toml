@@ -1,0 +1,12 @@
+name = "Rosé Pine Moon"
+
+[colors]
+background = "#232136"
+sidebar = "#2a273f"
+surface = "#393552"
+text = "#e0def4"
+muted = "#908caa"
+accent = "#ea9a97"
+on_accent = "#232136"
+folder = "#c4a7e7"
+danger = "#eb6f92"

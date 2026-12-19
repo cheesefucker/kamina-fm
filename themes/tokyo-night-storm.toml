@@ -1,0 +1,12 @@
+name = "Tokyo Night Storm"
+
+[colors]
+background = "#24283b"
+sidebar = "#1f2335"
+surface = "#343a55"
+text = "#c0caf5"
+muted = "#8890ba"
+accent = "#7aa2f7"
+on_accent = "#1f2335"
+folder = "#7aa2f7"
+danger = "#f7768e"

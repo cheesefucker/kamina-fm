@@ -1,0 +1,12 @@
+name = "Solarized Dark"
+
+[colors]
+background = "#002b36"
+sidebar = "#073642"
+surface = "#0d4452"
+text = "#93a1a1"
+muted = "#7c8f95"
+accent = "#268bd2"
+on_accent = "#fdf6e3"
+folder = "#268bd2"
+danger = "#dc322f"

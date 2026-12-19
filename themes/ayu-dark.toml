@@ -1,0 +1,12 @@
+name = "Ayu Dark"
+
+[colors]
+background = "#0d1017"
+sidebar = "#0b0e14"
+surface = "#1c212b"
+text = "#bfbdb6"
+muted = "#80868f"
+accent = "#e6b450"
+on_accent = "#0b0e14"
+folder = "#59c2ff"
+danger = "#f07178"

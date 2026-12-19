@@ -1,0 +1,12 @@
+name = "Kanagawa Lotus"
+
+[colors]
+background = "#f2ecbc"
+sidebar = "#e7dba0"
+surface = "#f7f2d0"
+text = "#545464"
+muted = "#716e61"
+accent = "#4d699b"
+on_accent = "#f2ecbc"
+folder = "#5d57a3"
+danger = "#c84053"

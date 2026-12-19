@@ -1,0 +1,12 @@
+name = "Everforest Light"
+
+[colors]
+background = "#fdf6e3"
+sidebar = "#f4f0d9"
+surface = "#fffbef"
+text = "#5c6a72"
+muted = "#829181"
+accent = "#8da101"
+on_accent = "#fdf6e3"
+folder = "#3a94c5"
+danger = "#f85552"

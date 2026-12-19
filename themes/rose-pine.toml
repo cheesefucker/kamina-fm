@@ -1,0 +1,12 @@
+name = "Rosé Pine"
+
+[colors]
+background = "#191724"
+sidebar = "#1f1d2e"
+surface = "#26233a"
+text = "#e0def4"
+muted = "#908caa"
+accent = "#ebbcba"
+on_accent = "#191724"
+folder = "#c4a7e7"
+danger = "#eb6f92"

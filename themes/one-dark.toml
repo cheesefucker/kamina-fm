@@ -1,0 +1,12 @@
+name = "One Dark"
+
+[colors]
+background = "#282c34"
+sidebar = "#21252b"
+surface = "#353b45"
+text = "#c8ccd4"
+muted = "#8b92a0"
+accent = "#61afef"
+on_accent = "#21252b"
+folder = "#61afef"
+danger = "#e06c75"

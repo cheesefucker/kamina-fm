@@ -1,0 +1,12 @@
+name = "Kanagawa Wave"
+
+[colors]
+background = "#1f1f28"
+sidebar = "#16161d"
+surface = "#2a2a37"
+text = "#dcd7ba"
+muted = "#a6a69c"
+accent = "#7e9cd8"
+on_accent = "#16161d"
+folder = "#7fb4ca"
+danger = "#e46876"

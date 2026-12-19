@@ -1,0 +1,12 @@
+name = "Ayu Mirage"
+
+[colors]
+background = "#1f2430"
+sidebar = "#1a1f29"
+surface = "#2b3242"
+text = "#cccac2"
+muted = "#8a91a0"
+accent = "#ffcc66"
+on_accent = "#1f2430"
+folder = "#73d0ff"
+danger = "#f28779"

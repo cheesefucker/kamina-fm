@@ -1,0 +1,12 @@
+name = "Catppuccin Frappé"
+
+[colors]
+background = "#303446"
+sidebar = "#292c3c"
+surface = "#414559"
+text = "#c6d0f5"
+muted = "#a5adce"
+accent = "#ca9ee6"
+on_accent = "#232634"
+folder = "#8caaee"
+danger = "#e78284"

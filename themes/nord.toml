@@ -1,0 +1,12 @@
+name = "Nord"
+
+[colors]
+background = "#2e3440"
+sidebar = "#292e39"
+surface = "#3b4252"
+text = "#eceff4"
+muted = "#a3adbf"
+accent = "#88c0d0"
+on_accent = "#2e3440"
+folder = "#81a1c1"
+danger = "#bf616a"

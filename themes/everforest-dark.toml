@@ -1,0 +1,12 @@
+name = "Everforest Dark"
+
+[colors]
+background = "#2d353b"
+sidebar = "#232a2e"
+surface = "#3d484d"
+text = "#d3c6aa"
+muted = "#9da9a0"
+accent = "#a7c080"
+on_accent = "#2d353b"
+folder = "#7fbbb3"
+danger = "#e67e80"

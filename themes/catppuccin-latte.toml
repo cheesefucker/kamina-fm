@@ -1,0 +1,12 @@
+name = "Catppuccin Latte"
+
+[colors]
+background = "#eff1f5"
+sidebar = "#e6e9ef"
+surface = "#ffffff"
+text = "#4c4f69"
+muted = "#6c6f85"
+accent = "#8839ef"
+on_accent = "#eff1f5"
+folder = "#1e66f5"
+danger = "#d20f39"

@@ -1,0 +1,12 @@
+name = "Darcula"
+
+[colors]
+background = "#2b2b2b"
+sidebar = "#3c3f41"
+surface = "#45494a"
+text = "#bbbbbb"
+muted = "#949699"
+accent = "#4b6eaf"
+on_accent = "#ffffff"
+folder = "#6e9bc5"
+danger = "#ff6b68"

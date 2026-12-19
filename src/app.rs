@@ -1,0 +1,2081 @@
+use crate::apps;
+use crate::clip::{self, Clip};
+use crate::config::{self, Config, Mode, Sort};
+use crate::entry::{self, Entry, Location};
+use crate::geometry::Geometry;
+use crate::hit::Pointer;
+use crate::icons::Icons;
+use crate::keys::{self, Action, Combo, Keymap, Lookup, Target};
+use crate::ops::{self, Answer, Job, Reply, Undo};
+use crate::places::{self, Bookmark, Drive, UserDir};
+use crate::theme::{self, Palette};
+use crate::thumbs;
+use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
+use iced::futures::SinkExt;
+use iced::keyboard::{self, Key, Modifiers, key::Named};
+use iced::widget::{image, operation};
+use iced::{Point, Rectangle, Size, Subscription, Task, event, mouse, window};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+pub const HEADER: f32 = 50.0;
+pub const TABS: f32 = 40.0;
+pub const BANNER: f32 = 48.0;
+pub const LIST_HEAD: f32 = 32.0;
+pub const PATH_INPUT: &str = "path";
+pub const SEARCH_INPUT: &str = "search";
+pub const DIALOG_INPUT: &str = "dialog";
+pub const FILES: &str = "files";
+const MAX_THUMBS: usize = 240;
+const THUMB_JOBS: usize = 4;
+
+pub type ThumbKey = (PathBuf, i64);
+
+pub struct Tab {
+    pub id: u64,
+    pub location: Location,
+    pub back: Vec<(Location, f32)>,
+    pub forward: Vec<(Location, f32)>,
+    pub entries: Vec<Arc<Entry>>,
+    pub found: Vec<Arc<Entry>>,
+    pub shown: Vec<Arc<Entry>>,
+    pub selected: HashSet<PathBuf>,
+    pub cursor: Option<usize>,
+    pub anchor: Option<usize>,
+    pub scroll: f32,
+    pub mode: Mode,
+    pub sort: Sort,
+    pub descending: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub search: Option<String>,
+    pub searching: bool,
+    fresh: Option<f32>,
+    select_next: Vec<PathBuf>,
+}
+
+pub struct PathEdit {
+    pub text: String,
+    pub suggestions: Vec<String>,
+    pub selected: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    Rename { path: PathBuf, text: String },
+    Create { folder: bool, text: String },
+    Delete(Vec<Arc<Entry>>),
+    EmptyTrash,
+    Conflict { name: String, dir: bool, more: bool, all: bool, reply: mpsc::Sender<Reply> },
+    Properties { entries: Vec<Arc<Entry>>, size: Option<(u64, u64)> },
+    OpenWith { files: Vec<PathBuf>, apps: Vec<apps::App>, filter: String },
+    Preferences,
+    Shortcuts,
+}
+
+#[derive(Debug, Clone)]
+pub enum MenuItem {
+    Separator,
+    Entry { label: String, hint: Option<String>, message: Message, danger: bool, checked: Option<bool> },
+}
+
+pub struct Menu {
+    pub at: Point,
+    pub items: Vec<MenuItem>,
+}
+
+pub enum Drag {
+    None,
+    Pressed { from: Point, index: usize, single: bool },
+    Items { paths: Vec<PathBuf>, at: Point, target: Option<usize> },
+    Band { from: Point, to: Point, base: HashSet<PathBuf> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Spot {
+    Dir(PathBuf),
+    Trash,
+}
+
+pub struct Toast {
+    pub id: u64,
+    pub text: String,
+    pub undo: bool,
+    pub error: bool,
+}
+
+pub struct Operation {
+    pub id: u64,
+    pub label: &'static str,
+    pub name: String,
+    pub progress: f32,
+    pub visible: bool,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Key { combos: Vec<Combo>, named: Option<Named>, text: Option<String>, captured: bool },
+    Mods(Modifiers),
+    Resized(Size),
+    Focused,
+    Pane(Pointer),
+    Hover(Option<usize>),
+    Scrolled(f32),
+    Over(Option<Spot>),
+    Act(Action),
+    Run(usize),
+    Go(Location),
+    GoIn(Location, bool),
+    Place { location: Location, device: Option<String>, pointer: Pointer },
+    MountDone(Result<PathBuf, String>),
+    Mount(String),
+    Unmount(String),
+    UnmountDone(Result<(), String>),
+    Drives(Vec<Drive>),
+    RemoveBookmark(PathBuf),
+    Loaded { tab: u64, location: Location, result: Result<Vec<Arc<Entry>>, String> },
+    Found { tab: u64, generation: u64, entries: Vec<Arc<Entry>>, done: bool },
+    Changed,
+    ConfigChanged,
+    PathEdit(String),
+    PathSubmit,
+    PathPick(usize),
+    Completions { text: String, list: Vec<String> },
+    SearchEdit(String),
+    SortBy(Sort),
+    Descending(bool),
+    Thumb { key: ThumbKey, handle: Option<image::Handle> },
+    Op(ops::Event),
+    Answer(Answer),
+    AnswerAll(bool),
+    Cancel(u64),
+    ShowOp(u64),
+    DialogText(String),
+    DialogSubmit,
+    CloseDialog,
+    CloseMenu,
+    MainMenu,
+    ViewMenu,
+    ClipRead { clip: Option<Clip>, unavailable: bool, dest: PathBuf },
+    FolderSize(Vec<PathBuf>, (u64, u64)),
+    Apps { files: Vec<PathBuf>, apps: Vec<apps::App> },
+    Launch(apps::App, Vec<PathBuf>),
+    Tab(usize),
+    CloseTab(usize),
+    SetTheme(String),
+    SetIcons(String),
+    SetOpacity(f32),
+    SetSidebarOpacity(f32),
+    SaveOpacity,
+    Set(&'static str, &'static str, toml_edit::Value),
+    ToastExpired(u64),
+    CloseToast,
+    UndoLast,
+    Restore,
+    Nothing,
+}
+
+pub struct App {
+    pub config: Config,
+    pub config_dir: PathBuf,
+    pub themes: Vec<Palette>,
+    pub palette: Palette,
+    pub icons: Icons,
+    pub icon_themes: Vec<String>,
+    pub keymap: Keymap,
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    pub size: Size,
+    pub mods: Modifiers,
+    pub hidden: bool,
+    pub zoom: f32,
+    pub sidebar: bool,
+    pub hovered: Option<usize>,
+    pub over: Option<Spot>,
+    pub drag: Drag,
+    pub path_edit: Option<PathEdit>,
+    pub dialog: Option<Dialog>,
+    pub menu: Option<Menu>,
+    pub toast: Option<Toast>,
+    pub operations: Vec<Operation>,
+    pub user_dirs: Vec<UserDir>,
+    pub bookmarks: Vec<Bookmark>,
+    pub drives: Vec<Drive>,
+    pub thumbs: HashMap<ThumbKey, Option<image::Handle>>,
+    thumb_jobs: HashSet<ThumbKey>,
+    pub clip: Option<Clip>,
+    undo: Vec<Undo>,
+    pending: Vec<Vec<Combo>>,
+    conflicts: Vec<Dialog>,
+    search_generation: Arc<AtomicU64>,
+    next_id: u64,
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    map: impl FnOnce(T) -> Message + Send + 'static,
+) -> Task<Message> {
+    Task::perform(blocking(work), move |out| out.map_or(Message::Nothing, map))
+}
+
+impl App {
+    pub fn new(config_dir: PathBuf, start: Location, select: Option<PathBuf>) -> (Self, Task<Message>) {
+        let mut errors = Vec::new();
+        if let Err(e) = config::ensure(&config_dir) {
+            errors.push(format!("{}: {e}", config_dir.display()));
+        }
+        let config = Config::load(&config_dir.join("config.toml")).unwrap_or_else(|e| {
+            errors.push(e);
+            Config::default()
+        });
+        let (themes, theme_errors) = theme::load_all(&config_dir.join("themes"));
+        errors.extend(theme_errors);
+        let user_dirs = places::user_dirs();
+        let palette = themes[0].clone();
+        let mut app = Self {
+            icons: Icons::new(&palette, "kamina", &user_dirs),
+            size: Size::new(config.window.width, config.window.height),
+            hidden: config.view.show_hidden,
+            zoom: config.view.icon_size,
+            sidebar: config.sidebar.show,
+            config,
+            config_dir,
+            themes,
+            palette,
+            icon_themes: Vec::new(),
+            keymap: Keymap::default(),
+            tabs: Vec::new(),
+            active: 0,
+            mods: Modifiers::empty(),
+            hovered: None,
+            over: None,
+            drag: Drag::None,
+            path_edit: None,
+            dialog: None,
+            menu: None,
+            toast: None,
+            operations: Vec::new(),
+            user_dirs,
+            bookmarks: places::bookmarks(),
+            drives: Vec::new(),
+            thumbs: HashMap::new(),
+            thumb_jobs: HashSet::new(),
+            clip: None,
+            undo: Vec::new(),
+            pending: Vec::new(),
+            conflicts: Vec::new(),
+            search_generation: Arc::default(),
+            next_id: 0,
+        };
+        errors.extend(app.apply_config());
+        let mut tasks = vec![app.open_tab(start), app.refresh_drives()];
+        app.tab_mut().select_next.extend(select);
+        if !errors.is_empty() {
+            tasks.push(app.fail(errors.join("\n")));
+        }
+        (app, Task::batch(tasks))
+    }
+
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    pub fn title(&self) -> String {
+        self.tab().location.title()
+    }
+
+    pub fn theme(&self) -> iced::Theme {
+        self.palette.iced()
+    }
+
+    /// Derives palette, icons and shortcuts from the config.
+    fn apply_config(&mut self) -> Vec<String> {
+        let mut errors = Vec::new();
+        match self.themes.iter().find(|t| t.id == self.config.theme) {
+            Some(found) => self.palette = found.clone(),
+            None => errors.push(format!("Theme '{}' was not found", self.config.theme)),
+        }
+        self.icons = Icons::new(&self.palette, &self.config.icon_theme, &self.user_dirs);
+        if self.config.icon_theme != "kamina" && !self.icons.found() {
+            errors.push(format!("Icon theme '{}' was not found", self.config.icon_theme));
+        }
+        let (keymap, key_errors) = Keymap::new(&self.config);
+        self.keymap = keymap;
+        errors.extend(key_errors);
+        errors
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut config_dirs = vec![self.config_dir.clone(), self.config_dir.join("themes")];
+        if let Ok(real) = std::fs::canonicalize(self.config_dir.join("config.toml"))
+            && let Some(parent) = real.parent()
+        {
+            config_dirs.push(parent.to_path_buf());
+        }
+        config_dirs.sort();
+        config_dirs.dedup();
+        let files = match &self.tab().location {
+            Location::Dir(path) => path.clone(),
+            Location::Trash => places::xdg("XDG_DATA_HOME", ".local/share").join("Trash/info"),
+        };
+        Subscription::batch([
+            event::listen_with(listen),
+            Subscription::run_with((false, vec![files]), watch),
+            Subscription::run_with((true, config_dirs), watch),
+        ])
+    }
+
+    pub fn sidebar_visible(&self) -> bool {
+        self.sidebar && self.size.width >= 620.0
+    }
+
+    pub fn sidebar_width(&self) -> f32 {
+        if self.sidebar_visible() { self.config.sidebar.width } else { 0.0 }
+    }
+
+    pub fn line(&self) -> f32 {
+        (self.config.font.size * 1.3).ceil()
+    }
+
+    pub fn pane_size(&self) -> Size {
+        let mut height = self.size.height - HEADER;
+        if self.tabs.len() > 1 {
+            height -= TABS;
+        }
+        if self.tab().location == Location::Trash {
+            height -= BANNER;
+        }
+        if self.tab().mode == Mode::List {
+            height -= LIST_HEAD;
+        }
+        Size::new((self.size.width - self.sidebar_width()).max(50.0), height.max(50.0))
+    }
+
+    pub fn geometry(&self) -> Geometry {
+        let count = self.tab().shown.len();
+        match self.tab().mode {
+            Mode::Grid => Geometry::grid(self.pane_size(), self.zoom, self.line(), count),
+            Mode::List => Geometry::list(self.pane_size(), (self.line() * 1.95).round(), count),
+        }
+    }
+
+    pub fn selection(&self) -> Vec<Arc<Entry>> {
+        let tab = self.tab();
+        tab.shown.iter().filter(|e| tab.selected.contains(&e.path)).cloned().collect()
+    }
+
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        self.selection().iter().map(|e| e.path.clone()).collect()
+    }
+
+    fn here(&self) -> Option<PathBuf> {
+        self.tab().location.path().map(Path::to_path_buf)
+    }
+
+    fn notify(&mut self, text: impl Into<String>, undo: bool, error: bool) -> Task<Message> {
+        let id = self.id();
+        self.toast = Some(Toast { id, text: text.into(), undo, error });
+        let seconds = if error { 8 } else { 5 };
+        Task::perform(tokio::time::sleep(Duration::from_secs(seconds)), move |()| Message::ToastExpired(id))
+    }
+
+    fn fail(&mut self, text: impl Into<String>) -> Task<Message> {
+        self.notify(text, false, true)
+    }
+
+    fn report(&mut self, result: Result<(), String>) -> Task<Message> {
+        match result {
+            Ok(()) => Task::none(),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn refresh_drives(&self) -> Task<Message> {
+        background(places::drives, Message::Drives)
+    }
+
+    fn open_tab(&mut self, location: Location) -> Task<Message> {
+        let tab = Tab {
+            id: self.id(),
+            location,
+            back: Vec::new(),
+            forward: Vec::new(),
+            entries: Vec::new(),
+            found: Vec::new(),
+            shown: Vec::new(),
+            selected: HashSet::new(),
+            cursor: None,
+            anchor: None,
+            scroll: 0.0,
+            mode: self.config.view.mode,
+            sort: self.config.view.sort,
+            descending: self.config.view.descending,
+            loading: false,
+            error: None,
+            search: None,
+            searching: false,
+            fresh: Some(0.0),
+            select_next: Vec::new(),
+        };
+        let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
+        self.tabs.insert(at, tab);
+        self.switch(at)
+    }
+
+    fn switch(&mut self, index: usize) -> Task<Message> {
+        self.active = index.min(self.tabs.len() - 1);
+        self.hovered = None;
+        self.path_edit = None;
+        self.drag = Drag::None;
+        self.search_generation.fetch_add(1, Ordering::Relaxed);
+        self.tab_mut().searching = false;
+        Task::batch([self.reload(), self.scroll_to(self.tab().scroll)])
+    }
+
+    fn close_tab(&mut self, index: usize) -> Task<Message> {
+        if self.tabs.len() == 1 {
+            return iced::exit();
+        }
+        self.tabs.remove(index);
+        let next = if index < self.active { self.active - 1 } else { self.active };
+        self.switch(next)
+    }
+
+    fn reload(&mut self) -> Task<Message> {
+        let tab = self.tab_mut();
+        tab.loading = true;
+        let (id, location) = (tab.id, tab.location.clone());
+        let from = location.clone();
+        background(
+            move || entry::list(&from).map(|list| list.into_iter().map(Arc::new).collect()),
+            move |result| Message::Loaded { tab: id, location, result },
+        )
+    }
+
+    fn arrive(&mut self, location: Location, scroll: f32) -> Task<Message> {
+        self.search_generation.fetch_add(1, Ordering::Relaxed);
+        self.path_edit = None;
+        self.hovered = None;
+        self.drag = Drag::None;
+        let tab = self.tab_mut();
+        tab.location = location;
+        tab.search = None;
+        tab.searching = false;
+        tab.found.clear();
+        tab.selected.clear();
+        tab.cursor = None;
+        tab.anchor = None;
+        tab.select_next.clear();
+        tab.fresh = Some(scroll);
+        self.reload()
+    }
+
+    pub fn go(&mut self, location: Location) -> Task<Message> {
+        if location == self.tab().location {
+            self.path_edit = None;
+            let closing = self.close_search();
+            return Task::batch([closing, self.reload()]);
+        }
+        let tab = self.tab_mut();
+        let old = (tab.location.clone(), tab.scroll);
+        tab.back.push(old);
+        tab.forward.clear();
+        self.arrive(location, 0.0)
+    }
+
+    fn step(&mut self, back: bool) -> Task<Message> {
+        let tab = self.tab_mut();
+        let came_from = tab.location.clone();
+        let here = (tab.location.clone(), tab.scroll);
+        let (source, target) =
+            if back { (&mut tab.back, &mut tab.forward) } else { (&mut tab.forward, &mut tab.back) };
+        let Some((location, scroll)) = source.pop() else { return Task::none() };
+        target.push(here);
+        let task = self.arrive(location, scroll);
+        if let Location::Dir(path) = came_from {
+            self.tab_mut().select_next.push(path);
+        }
+        task
+    }
+
+    fn go_up(&mut self) -> Task<Message> {
+        let Some(path) = self.here() else { return Task::none() };
+        let Some(parent) = path.parent() else { return Task::none() };
+        let task = self.go(Location::Dir(parent.to_path_buf()));
+        self.tab_mut().select_next.push(path);
+        task
+    }
+
+    /// Goes to a path the user typed: folders are opened, files are shown in their folder.
+    fn visit(&mut self, path: &Path) -> Task<Message> {
+        let path = places::normalize(path);
+        if path.is_dir() {
+            return self.go(Location::Dir(path));
+        }
+        if std::fs::symlink_metadata(&path).is_ok()
+            && let Some(parent) = path.parent()
+        {
+            let task = self.go(Location::Dir(parent.to_path_buf()));
+            self.tab_mut().select_next.push(path);
+            return task;
+        }
+        self.fail(format!("{} does not exist", places::pretty(&path)))
+    }
+
+    fn arrange(&mut self) {
+        let hidden = self.hidden;
+        let folders_first = self.config.view.folders_first;
+        let tab = self.tab_mut();
+        let at = |tab: &Tab, i: Option<usize>| i.and_then(|i| tab.shown.get(i)).map(|e| e.path.clone());
+        let (cursor, anchor) = (at(tab, tab.cursor), at(tab, tab.anchor));
+        let query = tab.search.as_deref().unwrap_or_default().to_lowercase();
+        let mut shown: Vec<_> = tab
+            .entries
+            .iter()
+            .filter(|e| (hidden || !e.hidden()) && e.key.contains(&query))
+            .cloned()
+            .collect();
+        if !query.is_empty() {
+            shown.extend(tab.found.iter().cloned());
+        }
+        entry::sort(&mut shown, tab.sort, tab.descending, folders_first);
+        let find = |p: Option<PathBuf>| p.and_then(|p| shown.iter().position(|e| e.path == p));
+        (tab.cursor, tab.anchor) = (find(cursor), find(anchor));
+        if !tab.selected.is_empty() {
+            let present: HashSet<&PathBuf> = shown.iter().map(|e| &e.path).collect();
+            tab.selected.retain(|p| present.contains(p));
+        }
+        tab.shown = shown;
+        self.hovered = None;
+    }
+
+    fn scroll_to(&self, y: f32) -> Task<Message> {
+        operation::scroll_to(FILES, AbsoluteOffset { x: None, y: Some(y) })
+    }
+
+    fn reveal(&mut self, index: usize) -> Task<Message> {
+        let y = self.geometry().reveal(index, self.tab().scroll);
+        if (y - self.tab().scroll).abs() < 0.5 {
+            return Task::none();
+        }
+        self.tab_mut().scroll = y;
+        self.scroll_to(y)
+    }
+
+    pub fn loaded(&mut self, id: u64, location: &Location, result: Result<Vec<Arc<Entry>>, String>) -> Task<Message> {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id && t.location == *location) else {
+            return Task::none();
+        };
+        if index != self.active {
+            return Task::none();
+        }
+        let tab = self.tab_mut();
+        tab.loading = false;
+        match result {
+            Ok(entries) => {
+                tab.entries = entries;
+                tab.error = None;
+            }
+            Err(e) => {
+                tab.entries.clear();
+                tab.error = Some(e);
+            }
+        }
+        let fresh = tab.fresh.take();
+        let select = std::mem::take(&mut tab.select_next);
+        self.arrange();
+        let mut task = Task::none();
+        if let Some(scroll) = fresh {
+            let scroll = scroll.min(self.geometry().max_scroll());
+            self.tab_mut().scroll = scroll;
+            task = self.scroll_to(scroll);
+        }
+        let indices: Vec<usize> = {
+            let tab = self.tab();
+            (0..tab.shown.len()).filter(|i| select.contains(&tab.shown[*i].path)).collect()
+        };
+        if let Some(first) = indices.first().copied() {
+            let tab = self.tab_mut();
+            tab.selected = indices.iter().map(|i| tab.shown[*i].path.clone()).collect();
+            (tab.cursor, tab.anchor) = (Some(first), Some(first));
+            task = Task::batch([task, self.reveal(first)]);
+        } else if !select.is_empty() {
+            self.tab_mut().select_next = select;
+        }
+        let max = self.geometry().max_scroll();
+        if self.tab().scroll > max {
+            self.tab_mut().scroll = max;
+        }
+        task
+    }
+
+    fn pump_thumbs(&mut self) -> Task<Message> {
+        if !self.config.view.thumbnails || (self.tab().mode == Mode::Grid && self.zoom < 40.0) {
+            return Task::none();
+        }
+        let range = self.geometry().visible(self.tab().scroll);
+        let shown: Vec<Arc<Entry>> = self.tab().shown[range].to_vec();
+        if self.thumbs.len() > MAX_THUMBS {
+            let keep: HashSet<ThumbKey> = shown.iter().map(|e| (e.path.clone(), e.mtime)).collect();
+            self.thumbs.retain(|key, _| keep.contains(key));
+        }
+        let mut tasks = Vec::new();
+        for entry in shown {
+            if self.thumb_jobs.len() >= THUMB_JOBS {
+                break;
+            }
+            let key = (entry.path.clone(), entry.mtime);
+            if self.thumbs.contains_key(&key) || self.thumb_jobs.contains(&key) || !thumbs::supported(&entry) {
+                continue;
+            }
+            self.thumb_jobs.insert(key.clone());
+            let mime = entry.mime;
+            tasks.push(background(
+                move || {
+                    let handle = std::panic::catch_unwind(|| thumbs::load(&key.0, mime, key.1))
+                        .ok()
+                        .flatten()
+                        .map(|p| image::Handle::from_rgba(p.width, p.height, p.rgba));
+                    (key, handle)
+                },
+                |(key, handle)| Message::Thumb { key, handle },
+            ));
+        }
+        Task::batch(tasks)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        Task::batch([task, self.pump_thumbs()])
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Nothing => Task::none(),
+            Message::Key { combos, named, text, captured } => self.on_key(combos, named, text, captured),
+            Message::Mods(mods) => {
+                self.mods = mods;
+                Task::none()
+            }
+            Message::Resized(size) => {
+                self.size = size;
+                self.menu = None;
+                self.hovered = None;
+                Task::none()
+            }
+            Message::Focused => {
+                self.bookmarks = places::bookmarks();
+                self.refresh_drives()
+            }
+            Message::Pane(pointer) => self.on_pointer(pointer),
+            Message::Hover(index) => {
+                self.hovered = index;
+                Task::none()
+            }
+            Message::Scrolled(y) => {
+                self.tab_mut().scroll = y.max(0.0);
+                self.hovered = None;
+                Task::none()
+            }
+            Message::Over(spot) => {
+                self.over = spot;
+                Task::none()
+            }
+            Message::Act(action) => {
+                self.menu = None;
+                self.act(action, false)
+            }
+            Message::Run(index) => {
+                self.menu = None;
+                self.run_command(index)
+            }
+            Message::Go(location) => {
+                self.menu = None;
+                self.go(location)
+            }
+            Message::GoIn(location, new_window) => {
+                self.menu = None;
+                if new_window {
+                    let result = apps::new_window(location.path());
+                    self.report(result)
+                } else {
+                    self.open_tab(location)
+                }
+            }
+            Message::Place { location, device, pointer } => self.on_place(location, device, pointer),
+            Message::Mount(device) => {
+                self.menu = None;
+                background(move || places::mount(&device), Message::MountDone)
+            }
+            Message::MountDone(result) => {
+                let refresh = self.refresh_drives();
+                let task = match result {
+                    Ok(path) => self.go(Location::Dir(path)),
+                    Err(e) => self.fail(e),
+                };
+                Task::batch([refresh, task])
+            }
+            Message::Unmount(device) => {
+                self.menu = None;
+                let mount = self.drives.iter().find(|d| d.device == device).and_then(|d| d.mount.clone());
+                let inside = mount.is_some_and(|m| self.here().is_some_and(|h| h.starts_with(m)));
+                let leave = if inside { self.go(Location::Dir(places::home())) } else { Task::none() };
+                let unmount = background(
+                    move || {
+                        std::thread::sleep(Duration::from_millis(150));
+                        places::unmount(&device)
+                    },
+                    Message::UnmountDone,
+                );
+                Task::batch([leave, unmount])
+            }
+            Message::UnmountDone(result) => {
+                let refresh = self.refresh_drives();
+                let task = match result {
+                    Ok(()) => self.notify("The drive can be removed safely", false, false),
+                    Err(e) => self.fail(e),
+                };
+                Task::batch([refresh, task])
+            }
+            Message::Drives(drives) => {
+                self.drives = drives;
+                Task::none()
+            }
+            Message::RemoveBookmark(path) => {
+                self.menu = None;
+                self.toggle_bookmark(&path)
+            }
+            Message::Loaded { tab, location, result } => self.loaded(tab, &location, result),
+            Message::Found { tab, generation, entries, done } => {
+                if generation == self.search_generation.load(Ordering::Relaxed) && self.tab().id == tab {
+                    let tab = self.tab_mut();
+                    tab.found.extend(entries);
+                    tab.searching = !done;
+                    self.arrange();
+                }
+                Task::none()
+            }
+            Message::Changed => self.reload(),
+            Message::ConfigChanged => self.reload_config(),
+            Message::PathEdit(text) => self.edit_path(text),
+            Message::PathSubmit => {
+                let Some(edit) = &self.path_edit else { return Task::none() };
+                let text = match edit.selected {
+                    Some(i) => edit.suggestions[i].clone(),
+                    None => edit.text.clone(),
+                };
+                if text.trim().is_empty() {
+                    self.path_edit = None;
+                    return Task::none();
+                }
+                let base = self.here().unwrap_or_else(places::home);
+                self.visit(&places::expand(&text, &base))
+            }
+            Message::PathPick(index) => {
+                let picked = self.path_edit.as_ref().and_then(|e| e.suggestions.get(index)).cloned();
+                match picked {
+                    Some(text) => {
+                        let base = self.here().unwrap_or_else(places::home);
+                        self.visit(&places::expand(&text, &base))
+                    }
+                    None => Task::none(),
+                }
+            }
+            Message::Completions { text, list } => {
+                if let Some(edit) = &mut self.path_edit
+                    && edit.text == text
+                {
+                    edit.suggestions = list;
+                    edit.selected = None;
+                }
+                Task::none()
+            }
+            Message::SearchEdit(text) => self.edit_search(text),
+            Message::SortBy(sort) => {
+                self.menu = None;
+                let tab = self.tab_mut();
+                tab.descending = tab.sort == sort && !tab.descending;
+                tab.sort = sort;
+                self.arrange();
+                Task::none()
+            }
+            Message::Descending(descending) => {
+                self.menu = None;
+                self.tab_mut().descending = descending;
+                self.arrange();
+                Task::none()
+            }
+            Message::Thumb { key, handle } => {
+                self.thumb_jobs.remove(&key);
+                self.thumbs.insert(key, handle);
+                Task::none()
+            }
+            Message::Op(event) => self.on_operation(event),
+            Message::Answer(answer) => {
+                if let Some(Dialog::Conflict { all, reply, .. }) = self.dialog.take() {
+                    let _ = reply.send(Reply { answer, all });
+                }
+                self.dialog = self.conflicts.pop();
+                Task::none()
+            }
+            Message::AnswerAll(on) => {
+                if let Some(Dialog::Conflict { all, .. }) = &mut self.dialog {
+                    *all = on;
+                }
+                Task::none()
+            }
+            Message::Cancel(id) => {
+                if let Some(op) = self.operations.iter().find(|o| o.id == id) {
+                    op.cancel.store(true, Ordering::Relaxed);
+                }
+                Task::none()
+            }
+            Message::ShowOp(id) => {
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == id) {
+                    op.visible = true;
+                }
+                Task::none()
+            }
+            Message::DialogText(new) => {
+                match &mut self.dialog {
+                    Some(Dialog::Rename { text, .. } | Dialog::Create { text, .. }) => *text = new,
+                    Some(Dialog::OpenWith { filter, .. }) => *filter = new,
+                    _ => {}
+                }
+                Task::none()
+            }
+            Message::DialogSubmit => self.submit_dialog(),
+            Message::CloseDialog => self.close_dialog(),
+            Message::CloseMenu => {
+                self.menu = None;
+                Task::none()
+            }
+            Message::MainMenu => {
+                let right = if self.sidebar_visible() { self.sidebar_width() } else { self.size.width };
+                self.menu = Some(Menu { at: Point::new(right - 260.0, HEADER - 4.0), items: self.main_menu() });
+                Task::none()
+            }
+            Message::ViewMenu => {
+                let at = Point::new(self.size.width - 270.0, HEADER - 4.0);
+                self.menu = Some(Menu { at, items: self.view_menu() });
+                Task::none()
+            }
+            Message::ClipRead { clip, unavailable, dest } => {
+                let clip = if unavailable { self.clip.clone() } else { clip };
+                let Some(clip) = clip else {
+                    return self.notify("The clipboard has no files", false, false);
+                };
+                if !clip.cut {
+                    return self.start(Job::Copy { items: clip.paths, dest });
+                }
+                self.clip = None;
+                let clear = background(clip::clear, |()| Message::Nothing);
+                Task::batch([clear, self.start(Job::Move { items: clip.paths, dest })])
+            }
+            Message::FolderSize(paths, total) => {
+                if let Some(Dialog::Properties { entries, size }) = &mut self.dialog
+                    && entries.iter().map(|e| &e.path).eq(paths.iter())
+                {
+                    *size = Some(total);
+                }
+                Task::none()
+            }
+            Message::Apps { files, apps } => {
+                self.dialog = Some(Dialog::OpenWith { files, apps, filter: String::new() });
+                operation::focus(DIALOG_INPUT)
+            }
+            Message::Launch(app, files) => {
+                self.dialog = None;
+                let result = apps::launch(&app, &files, &self.config.terminal);
+                self.report(result)
+            }
+            Message::Tab(index) => self.switch(index),
+            Message::CloseTab(index) => self.close_tab(index),
+            Message::SetTheme(id) => {
+                self.config.theme = id.clone();
+                self.apply_config();
+                self.save("", "theme", id.into())
+            }
+            Message::SetIcons(name) => {
+                self.config.icon_theme = name.clone();
+                self.apply_config();
+                self.save("", "icon_theme", name.into())
+            }
+            Message::SetOpacity(v) => {
+                self.config.window.opacity = v;
+                Task::none()
+            }
+            Message::SetSidebarOpacity(v) => {
+                self.config.window.sidebar_opacity = v;
+                Task::none()
+            }
+            Message::SaveOpacity => {
+                let round = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
+                let (a, b) = (round(self.config.window.opacity), round(self.config.window.sidebar_opacity));
+                let first = self.save("window", "opacity", a.into());
+                Task::batch([first, self.save("window", "sidebar_opacity", b.into())])
+            }
+            Message::Set(section, key, item) => {
+                let saved = self.save(section, key, item);
+                Task::batch([saved, self.reload_config()])
+            }
+            Message::ToastExpired(id) => {
+                if self.toast.as_ref().is_some_and(|t| t.id == id) {
+                    self.toast = None;
+                }
+                Task::none()
+            }
+            Message::CloseToast => {
+                self.toast = None;
+                Task::none()
+            }
+            Message::UndoLast => self.act(Action::Undo, false),
+            Message::Restore => {
+                self.menu = None;
+                let items: Vec<_> = self.selection().iter().filter_map(|e| e.trash.clone()).collect();
+                if items.is_empty() { Task::none() } else { self.start(Job::Restore(items)) }
+            }
+        }
+    }
+
+    fn save(&mut self, section: &str, key: &str, item: toml_edit::Value) -> Task<Message> {
+        let result = config::set(&self.config_dir.join("config.toml"), section, key, item);
+        self.report(result)
+    }
+
+    fn reload_config(&mut self) -> Task<Message> {
+        let config = match Config::load(&self.config_dir.join("config.toml")) {
+            Ok(config) => config,
+            Err(e) => return self.fail(e),
+        };
+        let (themes, mut errors) = theme::load_all(&self.config_dir.join("themes"));
+        self.themes = themes;
+        let old = std::mem::replace(&mut self.config, config);
+        errors.extend(self.apply_config());
+        let (new, old) = (self.config.view.clone(), old.view);
+        if new.show_hidden != old.show_hidden {
+            self.hidden = new.show_hidden;
+        }
+        if new.icon_size != old.icon_size {
+            self.zoom = new.icon_size;
+        }
+        for tab in &mut self.tabs {
+            if new.mode != old.mode {
+                tab.mode = new.mode;
+            }
+            if new.sort != old.sort || new.descending != old.descending {
+                (tab.sort, tab.descending) = (new.sort, new.descending);
+            }
+        }
+        self.arrange();
+        if errors.is_empty() { Task::none() } else { self.fail(errors.join("\n")) }
+    }
+
+    fn edit_path(&mut self, text: String) -> Task<Message> {
+        self.path_edit = Some(PathEdit { text: text.clone(), suggestions: Vec::new(), selected: None });
+        let base = self.here().unwrap_or_else(places::home);
+        let hidden = self.hidden;
+        let query = text.clone();
+        background(
+            move || complete(&query, &base, hidden),
+            move |list| Message::Completions { text, list },
+        )
+    }
+
+    fn open_path_bar(&mut self, text: Option<String>) -> Task<Message> {
+        let select = text.is_none();
+        let text = text.unwrap_or_else(|| match &self.tab().location {
+            Location::Dir(path) if path.parent().is_none() => "/".into(),
+            Location::Dir(path) => places::pretty(path) + "/",
+            Location::Trash => String::new(),
+        });
+        let edit = self.edit_path(text);
+        let cursor =
+            if select { operation::select_all(PATH_INPUT) } else { operation::move_cursor_to_end(PATH_INPUT) };
+        Task::batch([edit, operation::focus(PATH_INPUT).chain(cursor)])
+    }
+
+    fn edit_search(&mut self, text: String) -> Task<Message> {
+        let generation = self.search_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let recursive = self.config.view.recursive_search && text.chars().count() >= 2;
+        let root = self.here().filter(|_| recursive);
+        let hidden = self.hidden;
+        let tab = self.tab_mut();
+        tab.search = Some(text.clone());
+        tab.found.clear();
+        tab.searching = root.is_some();
+        tab.selected.clear();
+        (tab.cursor, tab.anchor, tab.scroll) = (None, None, 0.0);
+        let id = tab.id;
+        self.arrange();
+        let top = self.scroll_to(0.0);
+        let Some(root) = root else { return top };
+        let current = self.search_generation.clone();
+        let stream = iced::stream::channel(16, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+            std::thread::spawn(move || {
+                entry::search(&root, &text, hidden, generation, &current, |batch| {
+                    let _ = send.send(batch.into_iter().map(Arc::new).collect::<Vec<_>>());
+                });
+            });
+            while let Some(entries) = receive.recv().await {
+                let _ = output.send(Message::Found { tab: id, generation, entries, done: false }).await;
+            }
+            let _ = output.send(Message::Found { tab: id, generation, entries: Vec::new(), done: true }).await;
+        });
+        Task::batch([top, Task::stream(stream)])
+    }
+
+    fn open_search(&mut self, text: String) -> Task<Message> {
+        self.path_edit = None;
+        let edit = self.edit_search(text);
+        let focus = operation::focus(SEARCH_INPUT).chain(operation::move_cursor_to_end(SEARCH_INPUT));
+        Task::batch([edit, focus])
+    }
+
+    fn close_search(&mut self) -> Task<Message> {
+        if self.tab().search.is_none() {
+            return Task::none();
+        }
+        self.search_generation.fetch_add(1, Ordering::Relaxed);
+        let tab = self.tab_mut();
+        tab.search = None;
+        tab.searching = false;
+        tab.found.clear();
+        tab.scroll = 0.0;
+        self.arrange();
+        let top = self.scroll_to(0.0);
+        match self.tab().cursor {
+            Some(index) => self.reveal(index),
+            None => top,
+        }
+    }
+
+    fn close_dialog(&mut self) -> Task<Message> {
+        if let Some(Dialog::Conflict { .. }) = self.dialog {
+            return self.handle(Message::Answer(Answer::Cancel));
+        }
+        self.dialog = self.conflicts.pop();
+        Task::none()
+    }
+
+    fn on_key(
+        &mut self,
+        combos: Vec<Combo>,
+        named: Option<Named>,
+        text: Option<String>,
+        captured: bool,
+    ) -> Task<Message> {
+        let escape = named == Some(Named::Escape);
+        if !matches!(self.drag, Drag::None) && escape {
+            self.drag = Drag::None;
+            return Task::none();
+        }
+        if self.dialog.is_some() {
+            return match named {
+                Some(Named::Escape) => self.close_dialog(),
+                Some(Named::Enter) if !captured => self.submit_dialog(),
+                _ => Task::none(),
+            };
+        }
+        if self.menu.take().is_some() && escape {
+            return Task::none();
+        }
+        if let Some(edit) = &mut self.path_edit {
+            let count = edit.suggestions.len();
+            match named {
+                Some(Named::Escape) => self.path_edit = None,
+                Some(Named::ArrowDown) if count > 0 => {
+                    edit.selected = Some(edit.selected.map_or(0, |i| (i + 1) % count));
+                }
+                Some(Named::ArrowUp) if count > 0 => {
+                    edit.selected = Some(edit.selected.map_or(count - 1, |i| (i + count - 1) % count));
+                }
+                Some(Named::Tab) => {
+                    let base = self.here().unwrap_or_else(places::home);
+                    let hidden = self.hidden;
+                    let Some(edit) = &self.path_edit else { return Task::none() };
+                    let list = complete(&edit.text, &base, hidden);
+                    let next = match edit.selected.and_then(|i| edit.suggestions.get(i)) {
+                        Some(picked) => picked.clone(),
+                        None => common_prefix(&list).filter(|p| p.len() >= edit.text.len()).unwrap_or_else(|| edit.text.clone()),
+                    };
+                    let edit = self.edit_path(next);
+                    let end = operation::focus(PATH_INPUT).chain(operation::move_cursor_to_end(PATH_INPUT));
+                    return Task::batch([edit, end]);
+                }
+                _ => {}
+            }
+            return Task::none();
+        }
+        if escape {
+            self.pending.clear();
+            if self.tab().search.is_some() {
+                return self.close_search();
+            }
+            self.tab_mut().selected.clear();
+            return Task::none();
+        }
+        if captured {
+            return Task::none();
+        }
+        self.pending.push(combos.clone());
+        loop {
+            match self.keymap.find(&self.pending) {
+                Lookup::Hit(target) => {
+                    self.pending.clear();
+                    return match target {
+                        Target::Action(action) => self.act(action, self.mods.shift()),
+                        Target::Command(index) => self.run_command(index),
+                    };
+                }
+                Lookup::Prefix => return Task::none(),
+                Lookup::Miss if self.pending.len() > 1 => self.pending = vec![combos.clone()],
+                Lookup::Miss => break,
+            }
+        }
+        self.pending.clear();
+        if let Lookup::Hit(Target::Action(action)) = self.keymap.find(&[keys::without_shift(&combos)])
+            && action.is_cursor()
+        {
+            return self.act(action, true);
+        }
+        let plain = !self.mods.control() && !self.mods.alt() && !self.mods.logo();
+        match text {
+            Some(text) if plain && !text.trim().is_empty() && !text.chars().any(char::is_control) => {
+                if text == "/" || text == "~" {
+                    let start = if text == "~" { "~/".into() } else { text };
+                    return self.open_path_bar(Some(start));
+                }
+                let old = self.tab().search.clone().unwrap_or_default();
+                self.open_search(old + &text)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn run_command(&mut self, index: usize) -> Task<Message> {
+        let Some(command) = self.config.commands.get(index).cloned() else { return Task::none() };
+        let files = self.selected_paths();
+        if apps::needs_files(&command) && files.is_empty() {
+            return self.notify("Select a file first", false, false);
+        }
+        let dir = self.here().unwrap_or_else(places::home);
+        let result = apps::run_user(&command, &dir, &files);
+        self.report(result)
+    }
+
+    fn move_cursor(&mut self, action: Action, extend: bool) -> Task<Message> {
+        let geo = self.geometry();
+        if geo.count == 0 {
+            return Task::none();
+        }
+        let last = geo.count - 1;
+        let page = ((geo.view.height / geo.cell.height).floor().max(1.0) as usize) * geo.cols;
+        let next = match self.tab().cursor {
+            None => match action {
+                Action::GoBottom | Action::CursorUp | Action::CursorLeft => last,
+                _ => 0,
+            },
+            Some(at) => match action {
+                Action::CursorLeft => at.saturating_sub(1),
+                Action::CursorRight => (at + 1).min(last),
+                Action::CursorUp => if at >= geo.cols { at - geo.cols } else { at },
+                Action::CursorDown if at + geo.cols <= last => at + geo.cols,
+                Action::CursorDown if at / geo.cols < last / geo.cols => last,
+                Action::CursorDown => at,
+                Action::PageUp => if at >= page { at - page } else { at % geo.cols },
+                Action::PageDown => (at + page).min(last),
+                Action::GoTop => 0,
+                _ => last,
+            },
+        };
+        if extend { self.select_range(next) } else { self.select_only(next) }
+        self.reveal(next)
+    }
+
+    fn select_only(&mut self, index: usize) {
+        let tab = self.tab_mut();
+        tab.selected = HashSet::from([tab.shown[index].path.clone()]);
+        (tab.cursor, tab.anchor) = (Some(index), Some(index));
+    }
+
+    fn select_range(&mut self, index: usize) {
+        let tab = self.tab_mut();
+        let anchor = tab.anchor.unwrap_or(index).min(tab.shown.len() - 1);
+        let range = anchor.min(index)..=anchor.max(index);
+        tab.selected = tab.shown[range].iter().map(|e| e.path.clone()).collect();
+        (tab.cursor, tab.anchor) = (Some(index), Some(anchor));
+    }
+
+    fn toggle(&mut self, index: usize) {
+        let tab = self.tab_mut();
+        let path = tab.shown[index].path.clone();
+        if !tab.selected.remove(&path) {
+            tab.selected.insert(path);
+        }
+        (tab.cursor, tab.anchor) = (Some(index), Some(index));
+    }
+
+    fn open_selection(&mut self, tab: bool) -> Task<Message> {
+        let mut entries = self.selection();
+        if entries.is_empty() && self.tab().search.is_some() {
+            entries.extend(self.tab().shown.first().cloned());
+        }
+        if entries.is_empty() {
+            return Task::none();
+        }
+        if entries.iter().any(|e| e.trash.is_some()) {
+            return self.notify("Restore the item to open it", false, false);
+        }
+        let (dirs, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| e.dir);
+        let mut tasks = Vec::new();
+        for file in files.iter().take(30) {
+            if let Err(e) = apps::open(&file.path) {
+                tasks.push(self.fail(e));
+            }
+        }
+        if dirs.len() == 1 && !tab {
+            tasks.push(self.go(Location::Dir(dirs[0].path.clone())));
+        } else {
+            for dir in dirs.iter().take(30) {
+                tasks.push(self.open_tab(Location::Dir(dir.path.clone())));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn copy(&mut self, cut: bool) -> Task<Message> {
+        let paths = self.selected_paths();
+        if paths.is_empty() || self.tab().location == Location::Trash {
+            return Task::none();
+        }
+        let clip = Clip { paths, cut };
+        self.clip = Some(clip.clone());
+        background(move || clip::write(&clip), |_| Message::Nothing)
+    }
+
+    fn toggle_bookmark(&mut self, path: &Path) -> Task<Message> {
+        let result = places::toggle_bookmark(path);
+        self.bookmarks = places::bookmarks();
+        match result {
+            Ok(true) => self.notify("Added to the sidebar", false, false),
+            Ok(false) => self.notify("Removed from the sidebar", false, false),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    fn ask_text(&mut self, dialog: Dialog) -> Task<Message> {
+        let select = match &dialog {
+            Dialog::Rename { path, text } if !path.is_dir() => ops::stem_len(text),
+            Dialog::Rename { text, .. } | Dialog::Create { text, .. } => text.len(),
+            _ => 0,
+        };
+        let count = match &dialog {
+            Dialog::Rename { text, .. } | Dialog::Create { text, .. } => text[..select].chars().count(),
+            _ => 0,
+        };
+        self.dialog = Some(dialog);
+        operation::focus(DIALOG_INPUT).chain(operation::select_range(DIALOG_INPUT, 0, count))
+    }
+
+    pub fn act(&mut self, action: Action, shift: bool) -> Task<Message> {
+        if action.is_cursor() {
+            return self.move_cursor(action, shift);
+        }
+        let in_trash = self.tab().location == Location::Trash;
+        match action {
+            Action::Open => self.open_selection(false),
+            Action::OpenTab => self.open_selection(true),
+            Action::OpenWith => {
+                let entries = self.selection();
+                let Some(first) = entries.first().filter(|_| !in_trash) else { return Task::none() };
+                let (mime, files) = (first.mime, self.selected_paths());
+                background(move || apps::for_mime(mime), move |apps| Message::Apps { files, apps })
+            }
+            Action::Copy => self.copy(false),
+            Action::Cut => self.copy(true),
+            Action::Paste => {
+                let Some(dest) = self.here() else { return Task::none() };
+                background(clip::read, move |found| match found {
+                    clip::Found::Files(clip) => {
+                        Message::ClipRead { clip: Some(clip), unavailable: false, dest }
+                    }
+                    clip::Found::Nothing => Message::ClipRead { clip: None, unavailable: false, dest },
+                    clip::Found::Unavailable => Message::ClipRead { clip: None, unavailable: true, dest },
+                })
+            }
+            Action::CopyPath => {
+                let mut paths = self.selected_paths();
+                if paths.is_empty() {
+                    paths.extend(self.here());
+                }
+                let text: Vec<_> = paths.iter().map(|p| p.display().to_string()).collect();
+                let note = self.notify("Path copied", false, false);
+                Task::batch([iced::clipboard::write(text.join("\n")), note])
+            }
+            Action::Rename => {
+                let entries = self.selection();
+                match entries.as_slice() {
+                    [one] if !in_trash => {
+                        self.ask_text(Dialog::Rename { path: one.path.clone(), text: one.name.clone() })
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Action::NewFolder | Action::NewFile => {
+                if in_trash {
+                    return Task::none();
+                }
+                let folder = action == Action::NewFolder;
+                let text = if folder { "New Folder" } else { "New File" }.to_string();
+                self.ask_text(Dialog::Create { folder, text })
+            }
+            Action::Trash | Action::Delete => {
+                let entries = self.selection();
+                if entries.is_empty() {
+                    return Task::none();
+                }
+                if in_trash || action == Action::Delete {
+                    self.dialog = Some(Dialog::Delete(entries));
+                    return Task::none();
+                }
+                let paths = self.selected_paths();
+                self.start(Job::Trash(paths))
+            }
+            Action::EmptyTrash => {
+                if in_trash && !self.tab().entries.is_empty() {
+                    self.dialog = Some(Dialog::EmptyTrash);
+                }
+                Task::none()
+            }
+            Action::Undo => {
+                self.toast = None;
+                match self.undo.pop() {
+                    Some(undo) => self.start(Job::Undo(undo)),
+                    None => self.notify("Nothing to undo", false, false),
+                }
+            }
+            Action::Properties => {
+                let mut entries = self.selection();
+                if entries.is_empty() {
+                    entries.extend(self.here().and_then(|p| Entry::read(p).ok()).map(Arc::new));
+                }
+                if entries.is_empty() {
+                    return Task::none();
+                }
+                let paths: Vec<_> = entries.iter().map(|e| e.path.clone()).collect();
+                self.dialog = Some(Dialog::Properties { entries, size: None });
+                let key = paths.clone();
+                background(
+                    move || {
+                        paths.iter().map(|p| ops::folder_size(p)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+                    },
+                    move |total| Message::FolderSize(key, total),
+                )
+            }
+            Action::SelectAll => {
+                let tab = self.tab_mut();
+                tab.selected = tab.shown.iter().map(|e| e.path.clone()).collect();
+                Task::none()
+            }
+            Action::InvertSelection => {
+                let tab = self.tab_mut();
+                let old = std::mem::take(&mut tab.selected);
+                tab.selected =
+                    tab.shown.iter().map(|e| e.path.clone()).filter(|p| !old.contains(p)).collect();
+                Task::none()
+            }
+            Action::ToggleSelect => {
+                if let Some(index) = self.tab().cursor {
+                    self.toggle(index);
+                }
+                Task::none()
+            }
+            Action::Back => self.step(true),
+            Action::Forward => self.step(false),
+            Action::Up => self.go_up(),
+            Action::Home => self.go(Location::Dir(places::home())),
+            Action::Location => self.open_path_bar(None),
+            Action::Search => {
+                let text = self.tab().search.clone().unwrap_or_default();
+                self.open_search(text)
+            }
+            Action::Reload => Task::batch([self.refresh_drives(), self.reload()]),
+            Action::Terminal => {
+                let Some(here) = self.here() else { return Task::none() };
+                let dir = match self.selection().as_slice() {
+                    [one] if one.dir => one.path.clone(),
+                    _ => here,
+                };
+                let result = apps::terminal(&self.config.terminal, &dir);
+                self.report(result)
+            }
+            Action::Bookmark => match self.here() {
+                Some(path) => self.toggle_bookmark(&path),
+                None => Task::none(),
+            },
+            Action::NewTab => {
+                let location = self.tab().location.clone();
+                self.open_tab(location)
+            }
+            Action::CloseTab => self.close_tab(self.active),
+            Action::NextTab => self.switch((self.active + 1) % self.tabs.len()),
+            Action::PrevTab => self.switch((self.active + self.tabs.len() - 1) % self.tabs.len()),
+            Action::NewWindow => {
+                let result = apps::new_window(self.here().as_deref());
+                self.report(result)
+            }
+            Action::Quit => iced::exit(),
+            Action::ViewGrid | Action::ViewList => {
+                self.tab_mut().mode = if action == Action::ViewGrid { Mode::Grid } else { Mode::List };
+                self.hovered = None;
+                let index = self.tab().cursor.unwrap_or(0);
+                self.tab_mut().scroll = 0.0;
+                let top = self.scroll_to(0.0);
+                if index < self.tab().shown.len() { top.chain(self.reveal(index)) } else { top }
+            }
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+                const STEPS: [f32; 9] = [32.0, 48.0, 64.0, 72.0, 96.0, 128.0, 160.0, 208.0, 256.0];
+                let old = self.zoom;
+                self.zoom = match action {
+                    Action::ZoomIn => STEPS.iter().copied().find(|s| *s > old).unwrap_or(old),
+                    Action::ZoomOut => STEPS.iter().rev().copied().find(|s| *s < old).unwrap_or(old),
+                    _ => self.config.view.icon_size,
+                };
+                self.hovered = None;
+                match self.tab().cursor {
+                    Some(index) => self.reveal(index),
+                    None => Task::none(),
+                }
+            }
+            Action::ToggleHidden => {
+                self.hidden = !self.hidden;
+                self.arrange();
+                Task::none()
+            }
+            Action::ToggleSidebar => {
+                self.sidebar = !self.sidebar;
+                Task::none()
+            }
+            Action::Preferences => {
+                if self.icon_themes.is_empty() {
+                    self.icon_themes = crate::icons::installed();
+                }
+                self.dialog = Some(Dialog::Preferences);
+                Task::none()
+            }
+            Action::EditConfig => {
+                let result = apps::open(&self.config_dir.join("config.toml"));
+                self.report(result)
+            }
+            Action::Shortcuts => {
+                self.dialog = Some(Dialog::Shortcuts);
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn submit_dialog(&mut self) -> Task<Message> {
+        match self.dialog.clone() {
+            Some(Dialog::Rename { path, text }) => {
+                let target = path.with_file_name(&text);
+                if target == path {
+                    return self.close_dialog();
+                }
+                if let Some(problem) = self.name_problem(&text) {
+                    return self.fail(problem);
+                }
+                self.dialog = None;
+                match std::fs::rename(&path, &target) {
+                    Ok(()) => {
+                        self.undo.push(Undo::Moved(vec![(path, target.clone())]));
+                        self.tab_mut().select_next = vec![target];
+                        self.reload()
+                    }
+                    Err(e) => self.fail(e.to_string()),
+                }
+            }
+            Some(Dialog::Create { folder, text }) => {
+                let Some(dir) = self.here() else { return self.close_dialog() };
+                if let Some(problem) = self.name_problem(&text) {
+                    return self.fail(problem);
+                }
+                self.dialog = None;
+                let target = dir.join(&text);
+                let result = if folder {
+                    std::fs::create_dir(&target)
+                } else {
+                    std::fs::File::create_new(&target).map(|_| ())
+                };
+                match result {
+                    Ok(()) => {
+                        self.undo.push(Undo::Created(vec![target.clone()]));
+                        self.tab_mut().select_next = vec![target];
+                        self.reload()
+                    }
+                    Err(e) => self.fail(e.to_string()),
+                }
+            }
+            Some(Dialog::Delete(entries)) => {
+                self.dialog = None;
+                let trashed: Vec<_> = entries.iter().filter_map(|e| e.trash.clone()).collect();
+                if trashed.is_empty() {
+                    self.start(Job::Delete(entries.iter().map(|e| e.path.clone()).collect()))
+                } else {
+                    self.start(Job::Purge(trashed))
+                }
+            }
+            Some(Dialog::EmptyTrash) => {
+                self.dialog = None;
+                let items = self.tab().entries.iter().filter_map(|e| e.trash.clone()).collect();
+                self.start(Job::Purge(items))
+            }
+            Some(Dialog::OpenWith { files, apps, filter }) => {
+                match apps.iter().find(|a| matches_filter(&a.name, &filter)) {
+                    Some(app) => self.handle(Message::Launch(app.clone(), files)),
+                    None => Task::none(),
+                }
+            }
+            Some(Dialog::Conflict { .. }) | None => Task::none(),
+            Some(Dialog::Properties { .. } | Dialog::Preferences | Dialog::Shortcuts) => self.close_dialog(),
+        }
+    }
+
+    /// Why a typed file name cannot be used in the dialog that is open.
+    pub fn name_problem(&self, text: &str) -> Option<&'static str> {
+        let target = match &self.dialog {
+            Some(Dialog::Rename { path, .. }) => {
+                if path.file_name().is_some_and(|n| n == text) {
+                    return None;
+                }
+                path.with_file_name(text)
+            }
+            _ => self.here()?.join(text),
+        };
+        if text.trim().is_empty() {
+            Some("The name is empty")
+        } else if text.contains('/') {
+            Some("The name cannot contain \"/\"")
+        } else if text == "." || text == ".." {
+            Some("This name is reserved")
+        } else if text.len() > 255 {
+            Some("The name is too long")
+        } else if std::fs::symlink_metadata(target).is_ok() {
+            Some("This name is already taken")
+        } else {
+            None
+        }
+    }
+
+    fn start(&mut self, job: Job) -> Task<Message> {
+        let id = self.id();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let label = match &job {
+            Job::Copy { .. } => "Copying",
+            Job::Move { .. } => "Moving",
+            Job::Trash(_) => "Moving to trash",
+            Job::Delete(_) | Job::Purge(_) => "Deleting",
+            Job::Restore(_) => "Restoring",
+            Job::Undo(_) => "Undoing",
+        };
+        self.operations.push(Operation {
+            id,
+            label,
+            name: String::new(),
+            progress: 0.0,
+            visible: false,
+            cancel: cancel.clone(),
+        });
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            ops::run(id, job, cancel, &|event| {
+                let _ = send.send(event);
+            });
+        });
+        let stream = iced::stream::channel(16, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
+            while let Some(event) = receive.recv().await {
+                let _ = output.send(Message::Op(event)).await;
+            }
+        });
+        let show = Task::perform(tokio::time::sleep(Duration::from_millis(400)), move |()| Message::ShowOp(id));
+        Task::batch([Task::stream(stream), show])
+    }
+
+    fn on_operation(&mut self, event: ops::Event) -> Task<Message> {
+        match event {
+            ops::Event::Progress { id, done, total, name } => {
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == id) {
+                    op.progress = if total > 0 { (done as f32 / total as f32).min(1.0) } else { 0.0 };
+                    op.name = name;
+                }
+                Task::none()
+            }
+            ops::Event::Conflict { name, dir, more, reply, .. } => {
+                let dialog = Dialog::Conflict { name, dir, more, all: false, reply };
+                self.menu = None;
+                if self.dialog.is_some() {
+                    self.conflicts.insert(0, dialog);
+                } else {
+                    self.dialog = Some(dialog);
+                }
+                Task::none()
+            }
+            ops::Event::Done { id, message, undo, errors, select } => {
+                self.operations.retain(|o| o.id != id);
+                let has_undo = undo.is_some();
+                self.undo.extend(undo);
+                let here = self.here();
+                let select: Vec<_> =
+                    select.into_iter().filter(|p| p.parent() == here.as_deref()).collect();
+                if !select.is_empty() {
+                    self.tab_mut().select_next = select;
+                }
+                let note = match errors.as_slice() {
+                    [] if message.is_empty() => Task::none(),
+                    [] => self.notify(message, has_undo, false),
+                    [one] => self.fail(one.clone()),
+                    [first, rest @ ..] => self.fail(format!("{first}\nand {} more errors", rest.len())),
+                };
+                Task::batch([note, self.reload()])
+            }
+        }
+    }
+
+    fn on_place(&mut self, location: Location, device: Option<String>, pointer: Pointer) -> Task<Message> {
+        let Pointer::Press { button, window, .. } = pointer else { return Task::none() };
+        let unmounted = device.clone().filter(|d| {
+            self.drives.iter().any(|drive| drive.device == *d && drive.mount.is_none())
+        });
+        match (button, unmounted) {
+            (mouse::Button::Left | mouse::Button::Middle, Some(device)) => {
+                self.handle(Message::Mount(device))
+            }
+            (mouse::Button::Left, None) => self.go(location),
+            (mouse::Button::Middle, None) => self.open_tab(location),
+            (mouse::Button::Right, unmounted) => {
+                let item = |label: &str, message| MenuItem::Entry {
+                    label: label.into(),
+                    hint: None,
+                    message,
+                    danger: false,
+                    checked: None,
+                };
+                let mut items = Vec::new();
+                if let Some(device) = &unmounted {
+                    items.push(item("Mount", Message::Mount(device.clone())));
+                } else {
+                    items.push(item("Open", Message::Go(location.clone())));
+                    items.push(item("Open in New Tab", Message::GoIn(location.clone(), false)));
+                    items.push(item("Open in New Window", Message::GoIn(location.clone(), true)));
+                    if let Some(device) = device {
+                        items.push(MenuItem::Separator);
+                        items.push(item("Unmount", Message::Unmount(device)));
+                    }
+                }
+                if let Location::Dir(path) = &location
+                    && self.bookmarks.iter().any(|b| b.path == *path)
+                {
+                    items.push(MenuItem::Separator);
+                    items.push(item("Remove from Sidebar", Message::RemoveBookmark(path.clone())));
+                }
+                self.menu = Some(Menu { at: window, items });
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn drop_target(&self, index: Option<usize>) -> Option<Spot> {
+        if let Some(spot) = &self.over {
+            return Some(spot.clone());
+        }
+        let Drag::Items { paths, .. } = &self.drag else { return None };
+        let entry = self.tab().shown.get(index?)?;
+        (entry.dir && entry.trash.is_none() && !paths.contains(&entry.path))
+            .then(|| Spot::Dir(entry.path.clone()))
+    }
+
+    fn on_pointer(&mut self, pointer: Pointer) -> Task<Message> {
+        let scroll = self.tab().scroll;
+        let geo = self.geometry();
+        let content = |p: Point| Point::new(p.x, p.y + scroll);
+        match pointer {
+            Pointer::Wheel(y) => {
+                self.act(if y > 0.0 { Action::ZoomIn } else { Action::ZoomOut }, false)
+            }
+            Pointer::Leave => {
+                self.hovered = None;
+                Task::none()
+            }
+            Pointer::Press { button: mouse::Button::Left, at, double, .. } => {
+                self.path_edit = None;
+                let point = content(at);
+                let single = self.config.view.single_click;
+                let Some(index) = geo.at(point) else {
+                    if !self.mods.control() && !self.mods.shift() {
+                        self.tab_mut().selected.clear();
+                    }
+                    let base = self.tab().selected.clone();
+                    self.drag = Drag::Band { from: point, to: point, base };
+                    return Task::none();
+                };
+                if self.mods.control() {
+                    self.toggle(index);
+                    return Task::none();
+                }
+                if self.mods.shift() {
+                    self.select_range(index);
+                    return Task::none();
+                }
+                let already = self.tab().selected.contains(&self.tab().shown[index].path);
+                if double && !single && already {
+                    self.drag = Drag::None;
+                    self.select_only(index);
+                    return self.open_selection(false);
+                }
+                if !already {
+                    self.select_only(index);
+                }
+                self.drag = Drag::Pressed { from: point, index, single: already || single };
+                Task::none()
+            }
+            Pointer::Press { button: mouse::Button::Middle, at, .. } => {
+                match geo.at(content(at)).map(|i| self.tab().shown[i].clone()) {
+                    Some(entry) if entry.dir && entry.trash.is_none() => {
+                        self.open_tab(Location::Dir(entry.path.clone()))
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Pointer::Press { button: mouse::Button::Right, at, window, .. } => {
+                self.path_edit = None;
+                match geo.at(content(at)) {
+                    Some(index) => {
+                        if !self.tab().selected.contains(&self.tab().shown[index].path) {
+                            self.select_only(index);
+                        }
+                    }
+                    None => self.tab_mut().selected.clear(),
+                }
+                self.menu = Some(Menu { at: window, items: self.context_menu() });
+                Task::none()
+            }
+            Pointer::Press { button: mouse::Button::Back, .. } => self.step(true),
+            Pointer::Press { button: mouse::Button::Forward, .. } => self.step(false),
+            Pointer::Press { .. } => Task::none(),
+            Pointer::Move(at) => {
+                let point = content(at);
+                let inside = Rectangle::with_size(geo.view).contains(at);
+                let under = if inside { geo.at(point) } else { None };
+                match &mut self.drag {
+                    Drag::Pressed { from, .. } if from.distance(point) > 6.0 => {
+                        if self.tab().location != Location::Trash {
+                            self.drag = Drag::Items { paths: self.selected_paths(), at, target: None };
+                        }
+                    }
+                    Drag::Items { at: position, .. } => {
+                        *position = at;
+                        let folder = self.drop_target(under).is_some();
+                        if let Drag::Items { target, .. } = &mut self.drag {
+                            *target = under.filter(|_| folder);
+                        }
+                    }
+                    Drag::Band { from, to, base } => {
+                        *to = point;
+                        let band = band(*from, *to);
+                        let mut selected = base.clone();
+                        let tab = &mut self.tabs[self.active];
+                        selected.extend(geo.within(band).into_iter().map(|i| tab.shown[i].path.clone()));
+                        tab.selected = selected;
+                    }
+                    _ => {}
+                }
+                self.hovered = under;
+                Task::none()
+            }
+            Pointer::Release(at) => {
+                let under = if Rectangle::with_size(geo.view).contains(at) { geo.at(content(at)) } else { None };
+                let target = self.drop_target(under);
+                self.over = None;
+                match std::mem::replace(&mut self.drag, Drag::None) {
+                    Drag::Pressed { index, single: true, .. } if index < self.tab().shown.len() => {
+                        self.select_only(index);
+                        if self.config.view.single_click { self.open_selection(false) } else { Task::none() }
+                    }
+                    Drag::Items { paths, .. } => match target {
+                        Some(Spot::Trash) => self.start(Job::Trash(paths)),
+                        Some(Spot::Dir(dest)) => {
+                            let copy = self.mods.control() || (!self.mods.shift() && !same_device(&paths, &dest));
+                            self.start(if copy {
+                                Job::Copy { items: paths, dest }
+                            } else {
+                                Job::Move { items: paths, dest }
+                            })
+                        }
+                        None => Task::none(),
+                    },
+                    _ => Task::none(),
+                }
+            }
+        }
+    }
+
+    fn item(&self, action: Action) -> MenuItem {
+        MenuItem::Entry {
+            label: action.title().into(),
+            hint: self.keymap.label(Target::Action(action)),
+            message: Message::Act(action),
+            danger: matches!(action, Action::Delete),
+            checked: None,
+        }
+    }
+
+    fn checked(&self, action: Action, on: bool) -> MenuItem {
+        match self.item(action) {
+            MenuItem::Entry { label, hint, message, danger, .. } => {
+                MenuItem::Entry { label, hint, message, danger, checked: Some(on) }
+            }
+            separator => separator,
+        }
+    }
+
+    fn actions(&self, groups: &[&[Action]]) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        for group in groups.iter().filter(|g| !g.is_empty()) {
+            if !items.is_empty() {
+                items.push(MenuItem::Separator);
+            }
+            items.extend(group.iter().map(|a| self.item(*a)));
+        }
+        items
+    }
+
+    fn user_commands(&self, selected: bool) -> Vec<MenuItem> {
+        let mut items: Vec<_> = self
+            .config
+            .commands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| apps::needs_files(c) == selected)
+            .map(|(index, command)| MenuItem::Entry {
+                label: command.name.clone(),
+                hint: self.keymap.label(Target::Command(index)),
+                message: Message::Run(index),
+                danger: false,
+                checked: None,
+            })
+            .collect();
+        if !items.is_empty() {
+            items.insert(0, MenuItem::Separator);
+        }
+        items
+    }
+
+    fn context_menu(&self) -> Vec<MenuItem> {
+        use Action::*;
+        let entries = self.selection();
+        let plain = |label: &str, message, danger| MenuItem::Entry {
+            label: label.into(),
+            hint: None,
+            message,
+            danger,
+            checked: None,
+        };
+        if self.tab().location == entry::Location::Trash {
+            return if entries.is_empty() {
+                self.actions(&[&[SelectAll]])
+            } else {
+                vec![
+                    plain("Restore", Message::Restore, false),
+                    plain("Delete Permanently…", Message::Act(Delete), true),
+                    MenuItem::Separator,
+                    self.item(Properties),
+                ]
+            };
+        }
+        if entries.is_empty() {
+            let mut items = self.actions(&[&[NewFolder, NewFile], &[Paste, SelectAll], &[Terminal, Bookmark, CopyPath]]);
+            items.extend(self.user_commands(false));
+            items.extend([MenuItem::Separator, self.item(Properties)]);
+            return items;
+        }
+        let one = entries.len() == 1;
+        let all_dirs = entries.iter().all(|e| e.dir);
+        let mut first = vec![Open];
+        if all_dirs {
+            first.push(OpenTab);
+        }
+        first.push(OpenWith);
+        if one && all_dirs {
+            first.push(Terminal);
+        }
+        let edit: &[Action] = if one { &[Copy, Cut, CopyPath, Rename] } else { &[Copy, Cut, CopyPath] };
+        let mut items = self.actions(&[&first, edit]);
+        items.extend(self.user_commands(true));
+        items.push(MenuItem::Separator);
+        items.extend(self.actions(&[&[Trash, Delete], &[Properties]]));
+        items
+    }
+
+    fn main_menu(&self) -> Vec<MenuItem> {
+        use Action::*;
+        let mut items = self.actions(&[&[NewWindow, NewTab], &[NewFolder, NewFile, Paste, Undo]]);
+        items.push(MenuItem::Separator);
+        items.push(self.checked(ToggleHidden, self.hidden));
+        items.push(self.checked(ToggleSidebar, self.sidebar));
+        items.push(MenuItem::Separator);
+        items.extend(self.actions(&[&[Preferences, Shortcuts, EditConfig]]));
+        items
+    }
+
+    fn view_menu(&self) -> Vec<MenuItem> {
+        let tab = self.tab();
+        let option = |label: &str, message, on| MenuItem::Entry {
+            label: label.into(),
+            hint: None,
+            message,
+            danger: false,
+            checked: Some(on),
+        };
+        let mut items: Vec<_> = [
+            ("Sort by Name", Sort::Name),
+            ("Sort by Size", Sort::Size),
+            ("Sort by Type", Sort::Type),
+            ("Sort by Modified", Sort::Modified),
+        ]
+        .into_iter()
+        .map(|(label, sort)| {
+            let same = tab.sort == sort;
+            let message = if same { Message::CloseMenu } else { Message::SortBy(sort) };
+            option(label, message, same)
+        })
+        .collect();
+        items.push(MenuItem::Separator);
+        items.push(option("Ascending", Message::Descending(false), !tab.descending));
+        items.push(option("Descending", Message::Descending(true), tab.descending));
+        items.push(MenuItem::Separator);
+        items.extend(self.actions(&[&[Action::ZoomIn, Action::ZoomOut, Action::ZoomReset]]));
+        items
+    }
+}
+
+pub fn matches_filter(name: &str, filter: &str) -> bool {
+    name.to_lowercase().contains(&filter.trim().to_lowercase())
+}
+
+pub fn band(a: Point, b: Point) -> Rectangle {
+    Rectangle {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+        width: (a.x - b.x).abs(),
+        height: (a.y - b.y).abs(),
+    }
+}
+
+fn same_device(paths: &[PathBuf], dest: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| m.dev());
+    let target = std::fs::metadata(dest).ok().map(|m| m.dev());
+    paths.iter().all(|p| device(p) == target)
+}
+
+/// Paths that continue the typed text, in the same form the user is typing.
+pub fn complete(text: &str, base: &Path, hidden: bool) -> Vec<String> {
+    let (head, tail) = match text.rfind('/') {
+        Some(at) => text.split_at(at + 1),
+        None => ("", text),
+    };
+    if head.is_empty() && (tail.starts_with('~') || tail.starts_with('$')) {
+        return Vec::new();
+    }
+    let dir = if head.is_empty() { base.to_path_buf() } else { places::expand(head, base) };
+    let tail = tail.to_lowercase();
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut list: Vec<(bool, String)> = read
+        .flatten()
+        .filter_map(|item| {
+            let name = item.file_name().to_string_lossy().to_string();
+            let visible = hidden || !name.starts_with('.') || tail.starts_with('.');
+            (visible && name.to_lowercase().starts_with(&tail)).then(|| (item.path().is_dir(), name))
+        })
+        .collect();
+    list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| entry::natural(&a.1.to_lowercase(), &b.1.to_lowercase())));
+    list.into_iter()
+        .take(200)
+        .map(|(dir, name)| format!("{head}{name}{}", if dir { "/" } else { "" }))
+        .collect()
+}
+
+pub fn common_prefix(list: &[String]) -> Option<String> {
+    let first = list.first()?;
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let length = list[1..].iter().fold(first.chars().count(), |length, other| {
+        first.chars().zip(other.chars()).take(length).take_while(|(a, b)| lower(*a) == lower(*b)).count()
+    });
+    Some(first.chars().take(length).collect())
+}
+
+pub fn listen(event: iced::Event, status: event::Status, _: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key, modified_key, physical_key, modifiers, text, ..
+        }) => Some(Message::Key {
+            combos: keys::combos(&key, &modified_key, physical_key, modifiers),
+            named: if let Key::Named(named) = key { Some(named) } else { None },
+            text: text.map(|t| t.to_string()),
+            captured: status == event::Status::Captured,
+        }),
+        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) => Some(Message::Mods(mods)),
+        iced::Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
+            Some(Message::Resized(size))
+        }
+        iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
+        _ => None,
+    }
+}
+
+fn watch(data: &(bool, Vec<PathBuf>)) -> impl iced::futures::Stream<Item = Message> + use<> {
+    use notify::Watcher;
+    let (config, paths) = data.clone();
+    iced::stream::channel(4, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok_and(|e| !e.kind.is_access()) {
+                let _ = send.send(());
+            }
+        });
+        let Ok(mut watcher) = watcher else { return };
+        for path in &paths {
+            let _ = watcher.watch(path, notify::RecursiveMode::NonRecursive);
+        }
+        while receive.recv().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            while receive.try_recv().is_ok() {}
+            let message = if config { Message::ConfigChanged } else { Message::Changed };
+            if output.send(message).await.is_err() {
+                break;
+            }
+        }
+    })
+}

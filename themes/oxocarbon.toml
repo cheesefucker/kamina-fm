@@ -1,0 +1,12 @@
+name = "Oxocarbon"
+
+[colors]
+background = "#161616"
+sidebar = "#1c1c1c"
+surface = "#262626"
+text = "#f2f4f8"
+muted = "#a2a9b0"
+accent = "#be95ff"
+on_accent = "#161616"
+folder = "#78a9ff"
+danger = "#ee5396"

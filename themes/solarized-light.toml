@@ -1,0 +1,12 @@
+name = "Solarized Light"
+
+[colors]
+background = "#fdf6e3"
+sidebar = "#eee8d5"
+surface = "#fffbf0"
+text = "#586e75"
+muted = "#7b8a8f"
+accent = "#268bd2"
+on_accent = "#fdf6e3"
+folder = "#268bd2"
+danger = "#dc322f"

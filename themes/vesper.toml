@@ -1,0 +1,12 @@
+name = "Vesper"
+
+[colors]
+background = "#101010"
+sidebar = "#161616"
+surface = "#232323"
+text = "#ffffff"
+muted = "#a0a0a0"
+accent = "#ffc799"
+on_accent = "#101010"
+folder = "#ffc799"
+danger = "#ff8080"

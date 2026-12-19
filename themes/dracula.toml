@@ -1,0 +1,12 @@
+name = "Dracula"
+
+[colors]
+background = "#282a36"
+sidebar = "#21222c"
+surface = "#343746"
+text = "#f8f8f2"
+muted = "#a0a7c4"
+accent = "#bd93f9"
+on_accent = "#282a36"
+folder = "#bd93f9"
+danger = "#ff5555"

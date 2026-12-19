@@ -1,0 +1,12 @@
+name = "GitHub Dark"
+
+[colors]
+background = "#0d1117"
+sidebar = "#010409"
+surface = "#161b22"
+text = "#e6edf3"
+muted = "#8d96a0"
+accent = "#2f81f7"
+on_accent = "#ffffff"
+folder = "#58a6ff"
+danger = "#f85149"

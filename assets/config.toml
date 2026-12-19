@@ -1,0 +1,70 @@
+# Kamina configuration. Changes are applied as soon as the file is saved.
+# Every key is optional; remove one to get its default back.
+
+# Any theme from `kamina --list-themes`, or the name of a file in ~/.config/kamina/themes
+theme = "adwaita-dark"
+
+# "kamina" draws icons in the colors of the theme.
+# Or use an installed icon theme, for example "Papirus-Dark".
+icon_theme = "kamina"
+
+# "auto", or a command such as "kitty" or "foot --working-directory={dir}"
+terminal = "auto"
+
+[window]
+width = 1100
+height = 720
+# Background opacity, 0.0 - 1.0. Blur behind the window is up to your compositor.
+opacity = 1.0
+sidebar_opacity = 1.0
+# "auto" (none on tiling compositors), true or false
+decorations = "auto"
+# "auto", "gpu" or "software" (less memory, but no transparency). Needs a restart.
+renderer = "auto"
+
+[font]
+# Empty means Adwaita Sans, or the system sans-serif font. Family needs a restart.
+family = ""
+size = 14
+
+[view]
+# "grid" or "list"
+mode = "grid"
+icon_size = 72
+show_hidden = false
+# "name", "size", "type" or "modified"
+sort = "name"
+descending = false
+folders_first = true
+thumbnails = true
+single_click = false
+recursive_search = true
+
+[sidebar]
+show = true
+width = 230
+
+# Shortcuts. An action takes one shortcut or a list; "" turns it off.
+# Sequences are separated by a space: "g g". The names of all actions are
+# printed by `kamina --list-actions`.
+[keys]
+# terminal = ["f4", "ctrl+."]
+# cursor-left = ["left", "h"]
+# cursor-down = ["down", "j"]
+# cursor-up = ["up", "k"]
+# cursor-right = ["right", "l"]
+# go-top = ["home", "g g"]
+# go-bottom = ["end", "shift+g"]
+
+# Your own commands, also shown in the context menu.
+# {dir} is the open folder, {file} the first selected item, {files} all of them.
+# They are already quoted, so do not put quotes around them.
+#
+# [[commands]]
+# name = "Open in Zed"
+# run = "zed {files}"
+# key = "ctrl+e"
+#
+# [[commands]]
+# name = "Compress to ZIP"
+# run = "cd {dir} && zip -r archive.zip {files}"

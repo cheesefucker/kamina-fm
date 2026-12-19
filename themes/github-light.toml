@@ -1,0 +1,12 @@
+name = "GitHub Light"
+
+[colors]
+background = "#ffffff"
+sidebar = "#f6f8fa"
+surface = "#ffffff"
+text = "#1f2328"
+muted = "#656d76"
+accent = "#0969da"
+on_accent = "#ffffff"
+folder = "#54aeff"
+danger = "#d1242f"

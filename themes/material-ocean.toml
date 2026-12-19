@@ -1,0 +1,12 @@
+name = "Material Ocean"
+
+[colors]
+background = "#0f111a"
+sidebar = "#090b10"
+surface = "#1a1c25"
+text = "#c8cbdc"
+muted = "#8087a2"
+accent = "#84ffff"
+on_accent = "#0f111a"
+folder = "#82aaff"
+danger = "#f07178"
