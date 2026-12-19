@@ -114,11 +114,8 @@ impl Ui {
     fn item(&self, name: &str) -> Point {
         let index = self.app.tab().shown.iter().position(|e| e.name == name).unwrap();
         let at = self.app.geometry().rect(index).center();
-        let pane = self.app.pane_size();
-        Point::new(
-            self.app.size.width - pane.width + at.x,
-            self.app.size.height - pane.height + at.y - self.app.tab().scroll,
-        )
+        let origin = self.app.pane_origin();
+        Point::new(origin.x + at.x, origin.y + at.y - self.app.tab().scroll)
     }
 
     fn selected(&self) -> Vec<String> {
@@ -384,6 +381,10 @@ fn gallery() {
         ui.send(Message::SetTheme(theme.into()));
         ui.shot(&format!("grid-{theme}"));
     }
+    if ui.app.themes.iter().any(|t| t.id == "caelestia") {
+        ui.send(Message::SetTheme("caelestia".into()));
+        ui.shot("grid-caelestia");
+    }
     ui.click(at, Button::Right);
     ui.shot("big-menu");
     ui.send(Message::CloseMenu);
@@ -397,9 +398,19 @@ fn gallery() {
     ui.shot("preferences");
     ui.send(Message::Act(Action::Shortcuts));
     ui.shot("shortcuts");
+    ui.send(Message::Resized(Size::new(1100.0, 1700.0)));
+    ui.send(Message::Act(Action::Preferences));
+    ui.shot("preferences-tall");
     ui.named(Named::Escape);
     ui.send(Message::Resized(Size::new(480.0, 600.0)));
     ui.shot("narrow");
+    ui.send(Message::Resized(Size::new(1100.0, 720.0)));
+    ui.send(Message::SetTheme("rose-pine".into()));
+    ui.send(Message::SetOpacity(0.5));
+    ui.send(Message::SetSidebarOpacity(0.8));
+    ui.send(Message::Go(Location::Dir("/usr".into())));
+    ui.send(Message::Go(Location::Dir("/".into())));
+    ui.shot("place-transparent");
 }
 
 fn fingers(steps: &[(f32, f32)]) -> Vec<Event> {

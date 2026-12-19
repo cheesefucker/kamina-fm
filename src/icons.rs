@@ -1,58 +1,28 @@
 use crate::entry::{Category, Entry, category, generic_icon};
 use crate::places;
+use crate::symbols::SYMBOLS;
 use crate::theme::{Palette, mix, to_hex};
 use iced::widget::{image, svg};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-const SYMBOLS: &[(&str, &str)] = &[
-    ("back", "M15 5l-7 7 7 7"),
-    ("forward", "M9 5l7 7-7 7"),
-    ("up", "M5 15l7-7 7 7"),
-    ("down", "M5 9l7 7 7-7"),
-    ("search", "M16 10.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0M15 15l5 5"),
-    ("menu", "M4 7h16M4 12h16M4 17h16"),
-    ("grid", "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"),
-    ("list", "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"),
-    ("home", "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"),
-    ("desktop", "M4 5h16v11H4zM9 20h6M12 16v4"),
-    ("documents", "M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7"),
-    ("downloads", "M12 4v11M7 11l5 5 5-5M5 20h14"),
-    ("music", "M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M19 16a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0"),
-    ("pictures", "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01"),
-    ("videos", "M3 6h13v12H3zM16 11l5-3v8l-5-3"),
-    ("projects", "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"),
-    ("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"),
-    ("drive", "M4 13h16v6H4zM4 13l3-8h10l3 8M16 16h.01"),
-    ("eject", "M6 14l6-8 6 8zM6 18h12"),
-    ("folder", "M3 6h6l2 2h10v11H3z"),
-    ("terminal", "M4 5h16v14H4zM7 9l3 3-3 3M12 15h4"),
-    ("plus", "M12 5v14M5 12h14"),
-    ("close", "M6 6l12 12M18 6L6 18"),
-    ("star", "M12 4l2.5 5.2 5.5.8-4 4 1 5.700-5-2.700-5 2.700 1-5.700-4-4 5.500-.8z"),
-    ("check", "M5 12.500l4.500 4.500L19 7.500"),
-    ("warning", "M12 4l9 16H3zM12 10v4M12 17h.01"),
-    ("lock", "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"),
-    ("link", "M8 16L16 8M9 8h7v7"),
-];
-
 thread_local! {
-    static CACHE: RefCell<HashMap<&'static str, svg::Handle>> = RefCell::default();
+    static CACHE: RefCell<HashMap<(&'static str, bool), svg::Handle>> = RefCell::default();
 }
 
-fn symbol_path(name: &str) -> &'static str {
-    SYMBOLS.iter().find(|s| s.0 == name).map_or("M6 6h12v12H6z", |s| s.1)
+fn symbol_path(name: &str, filled: bool) -> &'static str {
+    SYMBOLS.iter().find(|s| s.0 == name).map_or("M6 6h12v12H6z", |s| if filled { s.2 } else { s.1 })
 }
 
-pub fn symbol(name: &'static str) -> svg::Handle {
+pub fn symbol(name: &'static str, filled: bool) -> svg::Handle {
     CACHE.with_borrow_mut(|cache| {
         cache
-            .entry(name)
+            .entry((name, filled))
             .or_insert_with(|| {
                 let text = format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{}"/></svg>"##,
-                    symbol_path(name)
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{}"/></svg>"##,
+                    symbol_path(name, filled)
                 );
                 svg::Handle::from_memory(text.into_bytes())
             })
@@ -150,16 +120,17 @@ impl Icons {
         let text = match key {
             Key::Folder(kind) => {
                 let front = to_hex(p.folder);
-                let back = to_hex(mix(p.folder, iced::Color::BLACK, 0.28));
-                let shine = to_hex(mix(p.folder, iced::Color::WHITE, 0.28));
+                let shade = if p.is_dark() { p.background } else { iced::Color::BLACK };
+                let back = to_hex(mix(p.folder, shade, 0.32));
+                let ink = to_hex(mix(p.folder, shade, 0.62));
                 let glyph = kind.map_or(String::new(), |k| {
                     format!(
-                        r##"<g transform="translate(22 27) scale(.84)" fill="none" stroke="{back}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{}"/></g>"##,
-                        symbol_path(k)
+                        r##"<path fill="{ink}" transform="translate(21.200 27) scale(.9)" d="{}"/>"##,
+                        symbol_path(k, true)
                     )
                 });
                 format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="{back}" d="M4 16a5 5 0 0 1 5-5h14a5 5 0 0 1 3.600 1.500L29 15h26a5 5 0 0 1 5 5v28a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path fill="{shine}" d="M4 25a5 5 0 0 1 5-5h46a5 5 0 0 1 5 5v4H4z"/><path fill="{front}" d="M4 26.200a5 5 0 0 1 5-5h46a5 5 0 0 1 5 5V49a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/>{glyph}</svg>"##
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="{back}" d="M4 18a8 8 0 0 1 8-8h10.500a8 8 0 0 1 5.700 2.400L31 15h21a8 8 0 0 1 8 8v20H4z"/><rect fill="{front}" x="4" y="21" width="56" height="34" rx="8"/>{glyph}</svg>"##
                 )
             }
             _ => {
@@ -172,32 +143,28 @@ impl Icons {
                     Category::Image => ("pictures", p.accent),
                     Category::Video => ("videos", p.danger),
                     Category::Audio => ("music", mix(p.accent, p.danger, 0.5)),
-                    Category::Archive => ("drive", mix(p.folder, p.danger, 0.4)),
-                    Category::Document => ("list", p.danger),
+                    Category::Archive => ("archive", mix(p.folder, p.danger, 0.4)),
+                    Category::Document => ("documents", p.danger),
                     Category::Code => ("projects", p.folder),
-                    Category::Font => ("documents", p.accent),
+                    Category::Font => ("font", p.accent),
                     Category::Program => ("terminal", p.accent),
-                    Category::Text | Category::Other => ("menu", p.muted),
+                    Category::Text | Category::Other => ("text", p.muted),
                 };
-                let (paper, fold) = if p.is_dark() {
-                    (mix(p.surface, p.text, 0.16), mix(p.surface, p.text, 0.36))
-                } else {
-                    (mix(p.surface, iced::Color::WHITE, 0.6), mix(p.surface, p.text, 0.25))
-                };
-                let edge = mix(paper, p.text, 0.2);
+                let base = if p.is_dark() { mix(p.surface, p.text, 0.08) } else { mix(p.surface, p.text, 0.04) };
+                let paper = mix(base, tint, 0.16);
+                let fold = mix(base, tint, 0.45);
                 let glyph = if cat == Category::Other {
                     String::new()
                 } else {
                     format!(
-                        r##"<g transform="translate(19 27) scale(1.08)" fill="none" stroke="{}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="{}"/></g>"##,
+                        r##"<path fill="{}" transform="translate(18.800 25) scale(1.1)" d="{}"/>"##,
                         to_hex(tint),
-                        symbol_path(glyph)
+                        symbol_path(glyph, true)
                     )
                 };
                 format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="{}" stroke="{}" d="M11 9.500a5 5 0 0 1 5-5h22l15 15v35a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5z"/><path fill="{}" d="M38 4.500l15 15H42a4 4 0 0 1-4-4z"/>{glyph}</svg>"##,
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="{}" d="M10 13a8 8 0 0 1 8-8h20l16 16v30a8 8 0 0 1-8 8H18a8 8 0 0 1-8-8z"/><path fill="{}" d="M38 5l16 16H43a5 5 0 0 1-5-5z"/>{glyph}</svg>"##,
                     to_hex(paper),
-                    to_hex(edge),
                     to_hex(fold)
                 )
             }

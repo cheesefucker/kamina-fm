@@ -1,6 +1,6 @@
 use iced::{Point, Rectangle, Size};
 
-pub const PAD: f32 = 14.0;
+pub const PAD: f32 = 10.0;
 
 /// Places the items of the grid or list, so only visible ones have to be built.
 #[derive(Debug, Clone, Copy)]
@@ -35,7 +35,7 @@ impl Geometry {
     }
 
     pub fn height(&self) -> f32 {
-        self.rows() as f32 * self.cell.height + 2.0 * self.top() + 34.0
+        self.rows() as f32 * self.cell.height + 2.0 * self.top() + 44.0
     }
 
     pub fn max_scroll(&self) -> f32 {

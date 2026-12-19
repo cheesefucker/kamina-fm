@@ -3,8 +3,30 @@ use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mo
 use iced::time::{Duration, Instant};
 use iced::{Element, Event, Length, Rectangle, Size, Vector, window};
 
-const ENTER: Duration = Duration::from_millis(180);
+const ENTER: Duration = Duration::from_millis(350);
+/// Fading is over before the movement is.
+const FADE: f32 = 200.0 / 350.0;
+/// The expressive curves of Material 3: movement overshoots a little, fading does not.
+const SPATIAL: [f32; 4] = [0.38, 1.21, 0.22, 1.0];
+const EFFECTS: [f32; 4] = [0.34, 0.8, 0.34, 1.0];
 const LEAVE: Duration = Duration::from_millis(120);
+
+/// A cubic Bézier curve as in CSS.
+fn ease([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
+    if x <= 0.0 || x >= 1.0 {
+        return x.clamp(0.0, 1.0);
+    }
+    let at = |a: f32, b: f32, t: f32| {
+        let rest = 1.0 - t;
+        3.0 * rest * rest * t * a + 3.0 * rest * t * t * b + t * t * t
+    };
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..16 {
+        let middle = (low + high) / 2.0;
+        if at(x1, x2, middle) < x { low = middle } else { high = middle }
+    }
+    at(y1, y2, (low + high) / 2.0)
+}
 
 /// Fades and slides its content in when it appears, when `key` changes, and out when it leaves.
 /// The clock runs inside the widget, so a window without animations is never redrawn.
@@ -37,10 +59,15 @@ impl State {
     }
 
     fn look(&self) -> (Vector, f32) {
-        let eased = 1.0 - (1.0 - self.progress).powi(3);
-        let mix = |a: f32, b: f32| a + (b - a) * eased;
-        let offset = Vector::new(mix(self.from.x, self.to.x), mix(self.from.y, self.to.y));
-        (offset, mix(self.alpha.0, self.alpha.1))
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let (moved, faded) = if self.leaving {
+            let eased = ease(EFFECTS, self.progress);
+            (eased, eased)
+        } else {
+            (ease(SPATIAL, self.progress), ease(EFFECTS, self.progress / FADE))
+        };
+        let offset = Vector::new(mix(self.from.x, self.to.x, moved), mix(self.from.y, self.to.y, moved));
+        (offset, mix(self.alpha.0, self.alpha.1, faded))
     }
 }
 
@@ -237,5 +264,20 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Motion<'_, Messag
 impl<'a, Message: 'a> From<Motion<'a, Message>> for Element<'a, Message> {
     fn from(motion: Motion<'a, Message>) -> Self {
         Element::new(motion)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curves_start_and_end_in_place() {
+        for curve in [SPATIAL, EFFECTS] {
+            assert_eq!((ease(curve, 0.0), ease(curve, 1.0)), (0.0, 1.0));
+            assert!((ease(curve, 0.999) - 1.0).abs() < 0.01);
+        }
+        assert!((1..100).any(|i| ease(SPATIAL, i as f32 / 100.0) > 1.0));
+        assert!((1..100).all(|i| ease(EFFECTS, i as f32 / 100.0) <= 1.0));
     }
 }

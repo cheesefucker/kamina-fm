@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn pictures() {
-        let icon = Icon::Svg(crate::icons::symbol("folder"));
+        let icon = Icon::Svg(crate::icons::symbol("folder", true));
         assert_eq!(picture(&icon, 1).unwrap().width(), ICON);
         let many = picture(&icon, 9).unwrap();
         assert_eq!(many.width(), ICON + 14);

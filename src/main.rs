@@ -6,6 +6,7 @@ mod clip;
 mod config;
 mod dnd;
 mod entry;
+mod frame;
 mod geometry;
 mod hit;
 mod icons;
@@ -13,6 +14,7 @@ mod keys;
 mod motion;
 mod ops;
 mod places;
+mod symbols;
 mod theme;
 mod thumbs;
 #[cfg(test)]
@@ -132,7 +134,7 @@ fn main() -> iced::Result {
             return Ok(());
         }
         Some("--list-themes") => {
-            let (themes, errors) = theme::load_all(&config_dir.join("themes"));
+            let (themes, errors) = theme::available(&config_dir.join("themes"));
             for theme in themes {
                 println!("{:24} {}", theme.id, theme.name);
             }

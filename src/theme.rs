@@ -2,7 +2,7 @@ use crate::builtin_themes::BUILTIN;
 use iced::Color;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Palette {
@@ -81,6 +81,11 @@ impl Palette {
         alpha(self.accent, if self.is_dark() { 0.28 } else { 0.22 })
     }
 
+    /// Text and symbols on the selection color.
+    pub fn on_selection(&self) -> Color {
+        mix(self.text, self.accent, if self.is_dark() { 0.3 } else { 0.0 })
+    }
+
     pub fn iced(&self) -> iced::Theme {
         iced::Theme::custom(
             self.name.clone(),
@@ -126,6 +131,40 @@ fn blank() -> Palette {
         folder: c(0x62, 0xa0, 0xea),
         danger: c(0xff, 0x7b, 0x63),
     }
+}
+
+/// The colors Caelestia Shell currently uses, kept in this file.
+pub fn caelestia_file() -> PathBuf {
+    crate::places::xdg("XDG_STATE_HOME", ".local/state").join("caelestia/scheme.json")
+}
+
+fn caelestia(text: &str) -> Option<Palette> {
+    let scheme: serde_json::Value = serde_json::from_str(text).ok()?;
+    let color = |key: &str| parse_hex(&format!("#{}", scheme["colours"][key].as_str()?));
+    Some(Palette {
+        id: "caelestia".into(),
+        name: "Caelestia".into(),
+        background: color("surface")?,
+        sidebar: color("surfaceContainer")?,
+        surface: color("surfaceContainerHigh")?,
+        text: color("onSurface")?,
+        muted: color("onSurfaceVariant")?,
+        accent: color("primary")?,
+        on_accent: color("onPrimary")?,
+        folder: color("primary")?,
+        danger: color("error")?,
+    })
+}
+
+/// All themes, with the one of Caelestia Shell if it is there and no file replaces it.
+pub fn available(dir: &Path) -> (Vec<Palette>, Vec<String>) {
+    let (mut themes, errors) = load_all(dir);
+    if !themes.iter().any(|t| t.id == "caelestia")
+        && let Some(theme) = std::fs::read_to_string(caelestia_file()).ok().and_then(|text| caelestia(&text))
+    {
+        themes.push(theme);
+    }
+    (themes, errors)
 }
 
 /// Loads the bundled themes plus every `*.toml` in `dir`.
@@ -213,6 +252,19 @@ mod tests {
         let (themes, errors) = load_all(Path::new("/nonexistent"));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(themes.len(), BUILTIN.len());
+    }
+
+    #[test]
+    fn reads_the_caelestia_scheme() {
+        let names = [
+            "surface", "surfaceContainer", "surfaceContainerHigh", "onSurface", "onSurfaceVariant", "onPrimary",
+            "error",
+        ];
+        let colors: Vec<_> = names.iter().map(|name| format!("\"{name}\": \"100d11\"")).collect();
+        let text = format!("{{\"colours\": {{{}, \"primary\": \"dbbce5\"}}}}", colors.join(", "));
+        let theme = caelestia(&text).unwrap();
+        assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#dbbce5".into(), "#100d11".into()));
+        assert!(caelestia("{\"colours\": {}}").is_none() && caelestia("{").is_none());
     }
 
     #[test]

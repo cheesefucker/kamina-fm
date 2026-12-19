@@ -1,6 +1,7 @@
 # Kamina configuration. Changes are applied as soon as the file is saved.
 # Every key is optional; remove one to get its default back.
 
+# "caelestia" follows the colors of Caelestia Shell, when it is installed.
 # Any theme from `kamina --list-themes`, or the name of a file in ~/.config/kamina/themes
 theme = "adwaita-dark"
 

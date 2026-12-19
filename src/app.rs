@@ -25,10 +25,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-pub const HEADER: f32 = 50.0;
-pub const TABS: f32 = 40.0;
-pub const BANNER: f32 = 48.0;
-pub const LIST_HEAD: f32 = 32.0;
+pub const HEADER: f32 = 56.0;
+pub const TABS: f32 = 42.0;
+pub const BANNER: f32 = 56.0;
+pub const LIST_HEAD: f32 = 40.0;
+/// Space between the files and the edges of the window.
+pub const GAP: f32 = 8.0;
 pub const PATH_INPUT: &str = "path";
 pub const SEARCH_INPUT: &str = "search";
 pub const DIALOG_INPUT: &str = "dialog";
@@ -307,7 +309,7 @@ impl App {
             errors.push(e);
             Config::default()
         });
-        let (themes, theme_errors) = theme::load_all(&config_dir.join("themes"));
+        let (themes, theme_errors) = theme::available(&config_dir.join("themes"));
         errors.extend(theme_errors);
         let user_dirs = places::user_dirs();
         let palette = themes[0].clone();
@@ -414,6 +416,11 @@ impl App {
         {
             config_dirs.push(parent.to_path_buf());
         }
+        if self.config.theme == "caelestia"
+            && let Some(parent) = theme::caelestia_file().parent()
+        {
+            config_dirs.push(parent.to_path_buf());
+        }
         config_dirs.sort();
         config_dirs.dedup();
         let files = match &self.tab().location {
@@ -456,7 +463,7 @@ impl App {
     }
 
     pub fn pane_size(&self) -> Size {
-        let mut height = self.size.height - HEADER;
+        let mut height = self.size.height - HEADER - GAP;
         if self.tabs.len() > 1 {
             height -= TABS;
         }
@@ -466,7 +473,13 @@ impl App {
         if self.tab().mode == Mode::List {
             height -= LIST_HEAD;
         }
-        Size::new((self.size.width - self.sidebar_width()).max(50.0), height.max(50.0))
+        Size::new((self.size.width - self.sidebar_width() - 2.0 * GAP).max(50.0), height.max(50.0))
+    }
+
+    /// Where the files start in the window.
+    pub fn pane_origin(&self) -> Point {
+        let pane = self.pane_size();
+        Point::new(self.size.width - pane.width - GAP, self.size.height - pane.height - GAP)
     }
 
     pub fn geometry(&self) -> Geometry {
@@ -476,7 +489,7 @@ impl App {
                 let label = crate::view::label_width(self.config.font.size);
                 Geometry::grid(self.pane_size(), self.zoom, label, self.line(), count)
             },
-            Mode::List => Geometry::list(self.pane_size(), (self.line() * 1.95).round(), count),
+            Mode::List => Geometry::list(self.pane_size(), (self.line() * 2.1).round(), count),
         }
     }
 
@@ -1167,7 +1180,7 @@ impl App {
             Ok(config) => config,
             Err(e) => return self.fail(e),
         };
-        let (themes, mut errors) = theme::load_all(&self.config_dir.join("themes"));
+        let (themes, mut errors) = theme::available(&self.config_dir.join("themes"));
         self.themes = themes;
         let old = std::mem::replace(&mut self.config, config);
         errors.extend(self.apply_config());
@@ -2061,10 +2074,10 @@ impl App {
         if self.dialog.is_some() || self.menu.is_some() {
             return None;
         }
-        let pane = self.pane_size();
+        let (pane, origin) = (self.pane_size(), self.pane_origin());
         let at = Point::new(
-            incoming.at.x - (self.size.width - pane.width),
-            incoming.at.y - (self.size.height - pane.height),
+            incoming.at.x - origin.x,
+            incoming.at.y - origin.y,
         );
         let spot = match &self.over {
             Some(spot) => spot.clone(),
@@ -2519,10 +2532,13 @@ pub fn listen(event: iced::Event, status: event::Status, id: window::Id) -> Opti
 fn watch(data: &(bool, Vec<PathBuf>)) -> impl iced::futures::Stream<Item = Message> + use<> {
     use notify::Watcher;
     let (config, paths) = data.clone();
+    let scheme = theme::caelestia_file();
     iced::stream::channel(4, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if event.is_ok_and(|e| !e.kind.is_access()) {
+            // Caelestia keeps other files beside its colors, which change all the time.
+            let news = |path: &PathBuf| !config || path.parent() != scheme.parent() || *path == scheme;
+            if event.is_ok_and(|e| !e.kind.is_access() && (e.paths.is_empty() || e.paths.iter().any(news))) {
                 let _ = send.send(());
             }
         });

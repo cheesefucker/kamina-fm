@@ -15,6 +15,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 tokio = { version = "1", features = ["rt", "time", "sync"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+serde_json = "1"
 toml_edit = "0.23"
 notify = "8"
 trash = "5"
