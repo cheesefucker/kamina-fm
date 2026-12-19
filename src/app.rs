@@ -1465,8 +1465,8 @@ impl App {
         Task::batch([edit, focus])
     }
 
-    /// Selects the next or the previous found file, the search field keeps the keyboard.
-    fn step_result(&mut self, back: bool) -> Task<Message> {
+    /// Selects the next or the previous file, going around at the ends.
+    fn step_file(&mut self, back: bool) -> Task<Message> {
         let count = self.tab().shown.len();
         if count == 0 {
             return Task::none();
@@ -1578,9 +1578,10 @@ impl App {
             return Task::none();
         }
         let plain = !self.mods.control() && !self.mods.alt() && !self.mods.logo();
-        if named == Some(Named::Tab) && plain && self.tab().search.is_some() {
+        let step = named == Some(Named::Tab) && plain;
+        if step && self.tab().search.is_some() {
             self.pending.clear();
-            return self.step_result(self.mods.shift());
+            return self.step_file(self.mods.shift());
         }
         self.pending.push(combos.clone());
         loop {
@@ -1602,6 +1603,9 @@ impl App {
             && action.is_cursor()
         {
             return self.act(action, true);
+        }
+        if step {
+            return self.step_file(self.mods.shift());
         }
         match text {
             Some(text) if plain && !text.trim().is_empty() && !text.chars().any(char::is_control) => {

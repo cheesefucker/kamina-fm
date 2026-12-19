@@ -769,10 +769,30 @@ fn tabs_come_back() {
 }
 
 #[test]
+fn tab_steps_through_a_folder() {
+    let mut ui = Ui::new("");
+    let count = ui.app.tab().shown.len();
+    assert!(count > 2);
+    for index in (0..count).chain([0]) {
+        ui.named(Named::Tab);
+        assert_eq!(ui.app.tab().cursor, Some(index));
+        assert_eq!(ui.selected(), [ui.app.tab().shown[index].name.clone()]);
+    }
+    ui.press(Key::Named(Named::Tab), Code::Tab, Modifiers::SHIFT);
+    assert_eq!(ui.app.tab().cursor, Some(count - 1));
+    assert!(ui.app.tab().search.is_none());
+    ui.named(Named::Tab);
+    let picked = ui.selected();
+    ui.named(Named::Enter);
+    assert_eq!(ui.app.title(), picked[0]);
+    assert!(ui.selected().is_empty());
+    ui.press(Key::Named(Named::Tab), Code::Tab, Modifiers::SHIFT);
+    assert_eq!(ui.app.tab().cursor, ui.app.tab().shown.len().checked_sub(1), "starts from the end");
+}
+
+#[test]
 fn tab_steps_through_search_results() {
     let mut ui = Ui::new("");
-    ui.named(Named::Tab);
-    assert!(ui.selected().is_empty(), "nothing happens without a search");
     ui.send(Message::SearchEdit("m".into()));
     let count = ui.app.tab().shown.len();
     assert!(count > 2);

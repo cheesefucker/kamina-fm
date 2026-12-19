@@ -118,7 +118,7 @@ Kamina then opens folders, answers "Show in folder" and chooses files for progra
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Type a path; `Tab` completes it |
 | any letter | Search in this folder |
-| `Tab` | While searching, select the next result; `Shift+Tab` the previous one |
+| `Tab` | Select the next file or search result; `Shift+Tab` the previous one |
 | `Space` | Quick look; the arrows step through files |
 | `Ctrl+Shift+P` | Find any command |
 | `Ctrl+J` | Go to a frequent folder |
