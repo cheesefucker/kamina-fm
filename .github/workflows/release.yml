@@ -1,0 +1,95 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version matches tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Cargo.toml has version $version, tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build archive
+        run: packaging/linux/build.sh
+      - name: Build deb
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --output dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel rust git sudo
+      - uses: actions/checkout@v4
+      - name: Build pacman package
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "packaging/linux/package-arch.sh"
+          chown -R "$(id -u):$(id -g)" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    needs: [linux, arch]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write release notes
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          entry() {
+            for file in dist/$1; do
+              [ -f "$file" ] || continue
+              name="$(basename "$file")"
+              size="$(du -m "$file" | cut -f1)"
+              echo "- **[$name]($base/$name)** · ${size} MB — $2"
+            done
+          }
+          {
+            echo "## Download"
+            echo
+            echo "### 🐧 Linux"
+            echo
+            entry "*.deb" 'Ubuntu 24.04+, Debian 13+, Linux Mint 22+: `sudo apt install ./kamina_*_amd64.deb`'
+            entry "*.pkg.tar.zst" 'Arch Linux: `sudo pacman -U ./kamina-…-x86_64.pkg.tar.zst`'
+            entry "*.tar.gz" 'any other distribution: unpack and run `./install.sh`'
+            echo
+            echo "Step-by-step install guide: [English](https://github.com/${GITHUB_REPOSITORY}#install) · [Русский](https://github.com/${GITHUB_REPOSITORY}/blob/main/README.ru.md#установка) · [Español](https://github.com/${GITHUB_REPOSITORY}/blob/main/README.es.md#instalación)"
+            echo
+          } > notes.md
+          cat notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "kamina ${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes $flags

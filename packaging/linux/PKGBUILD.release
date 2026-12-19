@@ -1,0 +1,22 @@
+# Package for GitHub releases: wraps the binary built by package-arch.sh.
+pkgname=kamina
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="A light, fast and themeable file manager"
+arch=('x86_64')
+url="https://github.com/cheesefucker/kamina-fm"
+license=('GPL-3.0-only')
+depends=('gcc-libs' 'glibc' 'wayland' 'libxkbcommon' 'fontconfig' 'hicolor-icon-theme' 'xdg-utils')
+optdepends=('vulkan-driver: hardware accelerated drawing and transparency'
+            'libarchive: RAR, ISO and other rare archives'
+            'udisks2: mounting drives'
+            'ffmpegthumbnailer: video thumbnails'
+            'adwaita-fonts: the default font')
+options=('!strip' '!debug')
+
+package() {
+    cd "$startdir"
+    install -Dm755 kamina "$pkgdir/usr/bin/kamina"
+    install -Dm644 kamina.desktop "$pkgdir/usr/share/applications/kamina.desktop"
+    install -Dm644 kamina.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kamina.svg"
+}
