@@ -366,10 +366,11 @@ dependencies = [
 [[package]]
 name = "clipboard_wayland"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "003f886bc4e2987729d10c1db3424e7f80809f3fc22dbc16c685738887cb37b8"
 dependencies = [
+ "libc",
  "smithay-clipboard",
+ "wayland-backend",
+ "wayland-client",
 ]
 
 [[package]]
@@ -1636,6 +1637,7 @@ version = "0.1.0"
 dependencies = [
  "bzip2",
  "chrono",
+ "clipboard_wayland",
  "flate2",
  "iced",
  "iced_test",
@@ -1646,6 +1648,7 @@ dependencies = [
  "md5",
  "notify",
  "png 0.18.1",
+ "resvg",
  "serde",
  "sevenz-rust2",
  "tar",

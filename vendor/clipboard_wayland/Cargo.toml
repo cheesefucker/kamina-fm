@@ -1,0 +1,13 @@
+[package]
+name = "clipboard_wayland"
+version = "0.2.2"
+edition = "2024"
+description = "Clipboard and drag and drop for a Wayland window, modified for Kamina"
+license = "Apache-2.0"
+repository = "https://github.com/hecrj/window_clipboard"
+
+[dependencies]
+libc = "0.2"
+smithay-clipboard = "0.7"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"

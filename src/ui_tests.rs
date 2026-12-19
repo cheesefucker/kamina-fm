@@ -548,3 +548,55 @@ fn typing_stays_in_the_folder() {
     assert!(!ui.app.tab().searching);
     assert_eq!(ui.app.tab().shown.len(), 1);
 }
+
+#[test]
+fn files_from_other_windows() {
+    use crate::dnd::Event as Dnd;
+    let mut ui = Ui::new("");
+    let other = ui.root.join("../other");
+    fs::create_dir(&other).unwrap();
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        fs::write(other.join(name), name).unwrap();
+    }
+    let other = other.canonicalize().unwrap();
+    let drag = |ui: &mut Ui, name: &str, to: Point, movable: bool| {
+        ui.send(Message::Dnd(Dnd::Enter { x: 10.0, y: 10.0, movable }));
+        ui.send(Message::Dnd(Dnd::Files(crate::places::to_uri(&other.join(name)) + "\r\n")));
+        ui.send(Message::Dnd(Dnd::Motion { x: to.x, y: to.y }));
+        ui.events(&[Event::Window(window::Event::RedrawRequested(Instant::now()))]);
+    };
+    let drop = |ui: &mut Ui| {
+        ui.send(Message::Dnd(Dnd::Drop));
+        ui.send(Message::Dnd(Dnd::Leave));
+        ui.events(&[Event::Window(window::Event::RedrawRequested(Instant::now()))]);
+        assert!(ui.app.incoming.is_none() && matches!(ui.app.drag, Drag::None));
+    };
+    let empty = Point::new(800.0, 600.0);
+    drag(&mut ui, "one.txt", empty, true);
+    assert!(ui.app.drop_here());
+    ui.shot("drop-here");
+    drop(&mut ui);
+    let moved = ui.root.join("one.txt");
+    wait(|| moved.exists());
+    assert!(!other.join("one.txt").exists());
+
+    ui.load();
+    let music = ui.item("Music");
+    drag(&mut ui, "two.txt", music, false);
+    assert!(!ui.app.drop_here());
+    drop(&mut ui);
+    let copied = ui.root.join("Music/two.txt");
+    wait(|| copied.exists());
+    assert!(other.join("two.txt").exists());
+
+    drag(&mut ui, "three.txt", Point::new(60.0, 75.0), true);
+    assert_eq!(ui.app.over, Some(crate::app::Spot::Dir(crate::places::home())));
+    ui.send(Message::Dnd(Dnd::Leave));
+    ui.events(&[Event::Window(window::Event::RedrawRequested(Instant::now()))]);
+    assert!(ui.app.over.is_none() && ui.app.incoming.is_none());
+
+    let notes = ui.root.join("notes.txt");
+    ui.send(Message::Dnd(Dnd::Enter { x: empty.x, y: empty.y, movable: true }));
+    ui.send(Message::Dnd(Dnd::Files(crate::places::to_uri(&notes))));
+    assert!(!ui.app.drop_here(), "already in this folder");
+}

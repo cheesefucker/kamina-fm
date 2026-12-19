@@ -62,8 +62,18 @@ pub struct Hit<'a, Message> {
     on_event: Box<dyn Fn(Pointer) -> Option<Message> + 'a>,
 }
 
+thread_local! {
+    static GRAB: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Forgets held buttons. When the compositor takes over a drag, their release is never reported.
+pub fn release() {
+    GRAB.set(GRAB.get() + 1);
+}
+
 #[derive(Default)]
 struct State {
+    grab: u64,
     held: bool,
     over: bool,
     click: Option<mouse::Click>,
@@ -159,6 +169,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hit<'_, Message> 
             viewport,
         );
         let state: &mut State = tree.state.downcast_mut();
+        if state.grab != GRAB.get() {
+            (state.grab, state.held, state.over) = (GRAB.get(), false, false);
+        }
         let bounds = layout.bounds();
         let over = cursor.is_over(bounds);
         let offset = Vector::new(bounds.x, bounds.y);

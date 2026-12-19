@@ -2,6 +2,7 @@ use crate::apps;
 use crate::archive::{self, Format};
 use crate::clip::{self, Clip};
 use crate::config::{self, Config, Mode, Sort};
+use crate::dnd::{self, Input};
 use crate::entry::{self, Entry, Location};
 use crate::geometry::Geometry;
 use crate::hit::{Pointer, SWIPE_TIMEOUT};
@@ -16,6 +17,7 @@ use iced::futures::SinkExt;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{image, operation};
 use iced::{Animation, Point, Rectangle, Size, Subscription, Task, event, mouse, window};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -119,6 +121,16 @@ pub struct Toast {
     pub error: bool,
 }
 
+/// Files that are dragged over the window by the compositor.
+pub struct Incoming {
+    at: Point,
+    movable: bool,
+    dropped: bool,
+    answer: Option<Option<dnd::Action>>,
+    /// Whether the files are on the same drive as a folder, for the last folder that was checked.
+    near: Option<(PathBuf, bool)>,
+}
+
 pub struct Swipe {
     distance: f32,
     last: Instant,
@@ -156,7 +168,12 @@ pub struct Operation {
 pub enum Message {
     Key { combos: Vec<Combo>, named: Option<Named>, text: Option<String>, captured: bool },
     Mods(Modifiers),
+    Opened(window::Id, Size),
     Resized(Size),
+    Dnd(dnd::Event),
+    Dropped,
+    FileDropped(PathBuf),
+    FilesDropped,
     Focused,
     Pane(Pointer),
     Hover(Option<usize>),
@@ -245,6 +262,10 @@ pub struct App {
     pub old_dialog: Leaving<Dialog>,
     pub old_toast: Leaving<Toast>,
     pub swipe: Option<Swipe>,
+    pub incoming: Option<Incoming>,
+    outgoing: Option<Vec<PathBuf>>,
+    pub inputs: RefCell<Vec<Input>>,
+    received: Vec<PathBuf>,
     /// Changes whenever the file view shows something else, with the side it comes from.
     pub scene: (u64, f32),
     direction: f32,
@@ -318,6 +339,10 @@ impl App {
             old_dialog: Leaving(None),
             old_toast: Leaving(None),
             swipe: None,
+            incoming: None,
+            outgoing: None,
+            inputs: RefCell::default(),
+            received: Vec::new(),
             scene: (0, 0.0),
             direction: 0.0,
             now: Instant::now(),
@@ -407,6 +432,7 @@ impl App {
         };
         Subscription::batch([
             event::listen_with(listen),
+            Subscription::run(dnd::events),
             frames,
             swipe,
             Subscription::run_with((false, vec![files]), watch),
@@ -788,6 +814,7 @@ impl App {
             (None, None, None)
         };
         let task = self.handle(message);
+        self.answer_drag();
         self.old_menu.update(menu, self.menu.is_some());
         self.old_dialog.update(dialog, self.dialog.is_some());
         self.old_toast.update(toast, self.toast.is_some());
@@ -801,6 +828,30 @@ impl App {
             Message::Mods(mods) => {
                 self.mods = mods;
                 Task::none()
+            }
+            Message::Opened(id, size) => {
+                self.size = size;
+                dnd::attach(id)
+            }
+            Message::Dnd(event) => {
+                self.on_dnd(event);
+                Task::none()
+            }
+            Message::Dropped => self.drop_incoming(),
+            Message::FileDropped(path) => {
+                self.received.push(path);
+                if self.received.len() > 1 {
+                    return Task::none();
+                }
+                Task::perform(tokio::time::sleep(Duration::from_millis(60)), |()| Message::FilesDropped)
+            }
+            Message::FilesDropped => {
+                let paths = std::mem::take(&mut self.received);
+                let Some(dest) = self.here() else { return Task::none() };
+                if paths.iter().all(|p| p.parent() == Some(&dest)) {
+                    return Task::none();
+                }
+                self.start(Job::Copy { items: paths, dest })
             }
             Message::Resized(size) => {
                 self.size = size;
@@ -1954,6 +2005,147 @@ impl App {
         }
     }
 
+    fn on_dnd(&mut self, event: dnd::Event) {
+        let move_to = |app: &mut Self, at: Point| {
+            app.inputs.borrow_mut().push(Input::Move(at));
+            if let Some(incoming) = &mut app.incoming {
+                incoming.at = at;
+            }
+        };
+        match event {
+            dnd::Event::Enter { x, y, movable } => {
+                let at = Point::new(x, y);
+                self.incoming = Some(Incoming { at, movable, dropped: false, answer: None, near: None });
+                if let Some(paths) = self.outgoing.clone() {
+                    self.drag = Drag::Items { paths, at, target: None };
+                }
+                move_to(self, at);
+            }
+            dnd::Event::Files(list) => {
+                let paths: Vec<_> = list.lines().filter_map(places::from_uri).collect();
+                if let Some(incoming) = &self.incoming
+                    && !paths.is_empty()
+                    && !matches!(self.drag, Drag::Items { .. })
+                {
+                    let at = incoming.at;
+                    self.drag = Drag::Items { paths, at, target: None };
+                    move_to(self, at);
+                }
+            }
+            dnd::Event::Motion { x, y } => move_to(self, Point::new(x, y)),
+            dnd::Event::Leave => {
+                if self.incoming.take_if(|i| !i.dropped).is_some() {
+                    self.drag = Drag::None;
+                    self.over = None;
+                    self.hovered = None;
+                    self.inputs.borrow_mut().push(Input::Leave);
+                }
+            }
+            // Goes through the widgets like the movement before it, so it cannot overtake it.
+            dnd::Event::Drop => {
+                if let Some(incoming) = &mut self.incoming {
+                    incoming.dropped = true;
+                    self.inputs.borrow_mut().push(Input::Drop);
+                } else {
+                    dnd::finish();
+                }
+            }
+            dnd::Event::Ended => self.outgoing = None,
+        }
+    }
+
+    /// Where dragged files would go and how, if they were dropped now.
+    fn incoming_target(&mut self) -> Option<(Spot, dnd::Action)> {
+        let incoming = self.incoming.as_ref()?;
+        let Drag::Items { paths, .. } = &self.drag else { return None };
+        if self.dialog.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let pane = self.pane_size();
+        let at = Point::new(
+            incoming.at.x - (self.size.width - pane.width),
+            incoming.at.y - (self.size.height - pane.height),
+        );
+        let spot = match &self.over {
+            Some(spot) => spot.clone(),
+            None if !Rectangle::with_size(pane).contains(at) => return None,
+            None => {
+                let tab = self.tab();
+                let under = self.geometry().at(Point::new(at.x, at.y + tab.scroll)).map(|i| &tab.shown[i]);
+                match (under, &tab.location) {
+                    (_, Location::Trash) => Spot::Trash,
+                    (Some(entry), _) if entry.dir && !paths.contains(&entry.path) => Spot::Dir(entry.path.clone()),
+                    (_, Location::Dir(here)) => Spot::Dir(here.clone()),
+                }
+            }
+        };
+        let Spot::Dir(dest) = &spot else {
+            return incoming.movable.then_some((spot, dnd::Action::Move));
+        };
+        if paths.iter().any(|p| dest.starts_with(p)) || paths.iter().all(|p| p.parent() == Some(dest)) {
+            return None;
+        }
+        let near = match &incoming.near {
+            Some((checked, near)) if checked == dest => *near,
+            _ => same_device(paths, dest),
+        };
+        let copy = !incoming.movable || self.mods.control() || (!self.mods.shift() && !near);
+        let dest = dest.clone();
+        if let Some(incoming) = &mut self.incoming {
+            incoming.near = Some((dest, near));
+        }
+        Some((spot, if copy { dnd::Action::Copy } else { dnd::Action::Move }))
+    }
+
+    fn answer_drag(&mut self) {
+        if self.incoming.as_ref().is_none_or(|i| i.dropped) {
+            return;
+        }
+        let answer = self.incoming_target().map(|t| t.1);
+        if let Some(incoming) = &mut self.incoming
+            && incoming.answer != Some(answer)
+        {
+            incoming.answer = Some(answer);
+            dnd::answer(answer);
+        }
+    }
+
+    /// Whether a drop would put the files into the open folder.
+    pub fn drop_here(&self) -> bool {
+        self.incoming.as_ref().is_some_and(|i| matches!(i.answer, Some(Some(_))))
+            && self.over.is_none()
+            && matches!(self.drag, Drag::Items { target: None, .. })
+    }
+
+    fn drop_incoming(&mut self) -> Task<Message> {
+        let target = self.incoming_target();
+        dnd::finish();
+        self.incoming = None;
+        self.over = None;
+        self.hovered = None;
+        let Drag::Items { paths, .. } = std::mem::replace(&mut self.drag, Drag::None) else { return Task::none() };
+        match target {
+            Some((Spot::Trash, _)) => self.start(Job::Trash(paths)),
+            Some((Spot::Dir(dest), dnd::Action::Copy)) => self.start(Job::Copy { items: paths, dest }),
+            Some((Spot::Dir(dest), dnd::Action::Move)) => self.start(Job::Move { items: paths, dest }),
+            None => Task::none(),
+        }
+    }
+
+    /// Lets the compositor carry the selected files, so they can be dropped anywhere.
+    fn drag_out(&mut self, index: usize) -> bool {
+        let paths = self.selected_paths();
+        let Some(entry) = self.tab().shown.get(index) else { return false };
+        let thumb = self.thumbs.get(&(entry.path.clone(), entry.mtime)).cloned().flatten();
+        let icon = thumb.map_or_else(|| self.icons.get(entry), crate::icons::Icon::Image);
+        if !dnd::start(&paths, &icon) {
+            return false;
+        }
+        self.outgoing = Some(paths);
+        self.drag = Drag::None;
+        true
+    }
+
     fn drop_target(&self, index: Option<usize>) -> Option<Spot> {
         if let Some(spot) = &self.over {
             return Some(spot.clone());
@@ -2052,8 +2244,9 @@ impl App {
                 let inside = Rectangle::with_size(geo.view).contains(at);
                 let under = if inside { geo.at(point) } else { None };
                 match &mut self.drag {
-                    Drag::Pressed { from, .. } if from.distance(point) > 6.0 => {
-                        if self.tab().location != Location::Trash {
+                    Drag::Pressed { from, index, .. } if from.distance(point) > 6.0 => {
+                        let index = *index;
+                        if self.tab().location != Location::Trash && !self.drag_out(index) {
                             self.drag = Drag::Items { paths: self.selected_paths(), at, target: None };
                         }
                     }
@@ -2304,7 +2497,7 @@ pub fn common_prefix(list: &[String]) -> Option<String> {
     Some(first.chars().take(length).collect())
 }
 
-pub fn listen(event: iced::Event, status: event::Status, _: window::Id) -> Option<Message> {
+pub fn listen(event: iced::Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
             key, modified_key, physical_key, modifiers, text, ..
@@ -2315,9 +2508,9 @@ pub fn listen(event: iced::Event, status: event::Status, _: window::Id) -> Optio
             captured: status == event::Status::Captured,
         }),
         iced::Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) => Some(Message::Mods(mods)),
-        iced::Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
-            Some(Message::Resized(size))
-        }
+        iced::Event::Window(window::Event::Opened { size, .. }) => Some(Message::Opened(id, size)),
+        iced::Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size)),
+        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
         iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
         _ => None,
     }

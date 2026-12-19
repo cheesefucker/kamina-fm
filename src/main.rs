@@ -4,6 +4,7 @@ mod archive;
 mod builtin_themes;
 mod clip;
 mod config;
+mod dnd;
 mod entry;
 mod geometry;
 mod hit;

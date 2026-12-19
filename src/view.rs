@@ -251,22 +251,33 @@ pub fn view(app: &App) -> El<'_> {
     if app.tab().mode == Mode::List {
         main = main.push(list_head(app));
     }
-    main = main.push(stack![swipe_hint(app), pane(app), status(app)].width(Length::Fill).height(Length::Fill));
+    main = main.push(stack![swipe_hint(app), pane(app), drop_frame(app), status(app)].width(Length::Fill).height(Length::Fill));
     let background = alpha(p.background, app.config.window.opacity);
     let content = container(main).width(Length::Fill).height(Length::Fill).style(tinted(background, 0.0));
     let base: El<'_> =
         if app.sidebar_width() > 0.0 { row![sidebar(app), content].into() } else { row![space(), content].into() };
 
     let none = || -> El<'_> { space().into() };
-    stack![
+    let layers = stack![
         base,
         ghost(app).unwrap_or_else(none),
         suggestions(app).unwrap_or_else(none),
         popup(&app.toast, app.old_toast.get()).map_or_else(none, |(t, leaving)| toast(app, t, leaving)),
         popup(&app.menu, app.old_menu.get()).map_or_else(none, |(m, leaving)| menu(app, m, leaving)),
         popup(&app.dialog, app.old_dialog.get()).map_or_else(none, |(d, leaving)| dialog(app, d, leaving)),
-    ]
-    .into()
+    ];
+    crate::dnd::cursor(layers, &app.inputs)
+}
+
+/// Outlines the files while a drop would add to this folder.
+fn drop_frame(app: &App) -> El<'_> {
+    let accent = if app.drop_here() { app.palette.accent } else { Color::TRANSPARENT };
+    let frame = container(space()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
+        background: Some(alpha(accent, accent.a * 0.06).into()),
+        border: Border { color: accent, width: 2.0, radius: 12.0.into() },
+        ..Default::default()
+    });
+    container(frame).width(Length::Fill).height(Length::Fill).padding(4).into()
 }
 
 /// What to show of a popup, and whether it is on its way out.
@@ -928,6 +939,9 @@ fn summary(app: &App) -> Option<String> {
 
 fn ghost(app: &App) -> Option<El<'_>> {
     let Drag::Items { paths, at, .. } = &app.drag else { return None };
+    if app.incoming.is_some() {
+        return None;
+    }
     let p = &app.palette;
     let label = match paths.as_slice() {
         [one] => shorten(&one.file_name().unwrap_or_default().to_string_lossy(), 200.0, app.config.font.size),

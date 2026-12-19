@@ -108,7 +108,7 @@ xdg-mime default kamina.desktop inode/directory
 | `F9` | Show or hide the sidebar |
 | `Ctrl+,` / `F1` | Preferences / all shortcuts |
 
-Dragging moves files on the same drive and copies them to another one. Hold `Ctrl` to copy or `Shift` to move.
+Dragging moves files on the same drive and copies them to another one. Hold `Ctrl` to copy or `Shift` to move. Files can be dragged to other programs and from them, for example into a browser or a chat.
 
 ## Settings
 
@@ -158,7 +158,7 @@ Colors: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accen
 - **The window is not transparent.** Transparency needs a Vulkan driver (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` on Arch, `mesa-vulkan-drivers` on Ubuntu) and a compositor.
 - **Drives are not mounted.** Install `udisks2`.
 - **A RAR or ISO is not unpacked.** Install `bsdtar`: the package is `libarchive` on Arch and `libarchive-tools` on Ubuntu. RAR files with a password are not supported.
-- **Files cannot be dragged to other windows** yet. Copy and paste works, on Wayland in compositors with a data-control protocol (Hyprland, Sway, KDE).
+- **Dragging files out of the window needs Wayland.** Copying and pasting files works on Wayland in compositors with a data-control protocol (Hyprland, Sway, KDE).
 - **Something else**: [open an issue](https://github.com/cheesefucker/kamina-fm/issues) and describe what happened.
 
 ## 💖 Support the project
@@ -174,4 +174,4 @@ Kamina is free and stays free. If you like it, you can support development with 
 
 Kamina is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
 
-See the [LICENSE](LICENSE) file for the full text. `vendor/iced_wgpu` is a modified copy of a part of [iced](https://iced.rs) and keeps its own MIT license.
+See the [LICENSE](LICENSE) file for the full text. `vendor/iced_wgpu` is a modified copy of a part of [iced](https://iced.rs) and keeps its own MIT license. `vendor/clipboard_wayland` is based on [window_clipboard](https://github.com/hecrj/window_clipboard) and keeps the Apache 2.0 license.

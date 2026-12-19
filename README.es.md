@@ -108,7 +108,7 @@ xdg-mime default kamina.desktop inode/directory
 | `F9` | Mostrar u ocultar la barra lateral |
 | `Ctrl+,` / `F1` | Preferencias / todos los atajos |
 
-Al arrastrar, los archivos se mueven dentro de la misma unidad y se copian a otra. Mantén `Ctrl` para copiar o `Shift` para mover.
+Al arrastrar, los archivos se mueven dentro de la misma unidad y se copian a otra. Mantén `Ctrl` para copiar o `Shift` para mover. Los archivos se pueden arrastrar a otros programas y desde ellos, por ejemplo a un navegador o un chat.
 
 ## Ajustes
 
@@ -158,7 +158,7 @@ Colores: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_acce
 - **La ventana no es transparente.** Hace falta un controlador de Vulkan (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` en Arch, `mesa-vulkan-drivers` en Ubuntu) y un compositor.
 - **No se montan las unidades.** Instala `udisks2`.
 - **No se descomprime un RAR o un ISO.** Instala `bsdtar`: el paquete es `libarchive` en Arch y `libarchive-tools` en Ubuntu. Los RAR con contraseña no son compatibles.
-- **Todavía no se pueden arrastrar archivos a otras ventanas.** Copiar y pegar sí funciona; en Wayland, con compositores que tengan el protocolo data-control (Hyprland, Sway, KDE).
+- **Arrastrar archivos fuera de la ventana requiere Wayland.** Copiar y pegar archivos funciona en Wayland, con compositores que tengan el protocolo data-control (Hyprland, Sway, KDE).
 - **Otra cosa**: [abre un issue](https://github.com/cheesefucker/kamina-fm/issues) y describe lo que pasó.
 
 ## 💖 Apoyar el proyecto
@@ -174,4 +174,4 @@ Kamina es gratis y seguirá siéndolo. Si te gusta, apoya el desarrollo con crip
 
 Kamina es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la GNU General Public License publicada por la Free Software Foundation, versión 3.
 
-El texto completo está en el archivo [LICENSE](LICENSE). `vendor/iced_wgpu` es una copia modificada de una parte de [iced](https://iced.rs) y conserva su propia licencia MIT.
+El texto completo está en el archivo [LICENSE](LICENSE). `vendor/iced_wgpu` es una copia modificada de una parte de [iced](https://iced.rs) y conserva su propia licencia MIT. `vendor/clipboard_wayland` se basa en [window_clipboard](https://github.com/hecrj/window_clipboard) y conserva la licencia Apache 2.0.
