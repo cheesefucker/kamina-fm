@@ -42,7 +42,7 @@ Kamina can also:
 - open SFTP and SMB servers and LUKS encrypted drives, and remove USB drives safely;
 - show the speed and time left of a copy, pause it, and check for free space beforehand;
 - remember the view of single folders, frequent folders, recent files and tabs;
-- mark changed files in Git repositories;
+- mark changed files in Git repositories and show the branch, changes, commits and branches (`Ctrl+G`);
 - show downloads from a browser and be the window where other programs choose files.
 
 The interface is in English, Russian and Spanish, following the language of the system.

@@ -74,6 +74,7 @@ actions! {
     ToggleHidden "toggle-hidden" "Show Hidden Files" "View" ["ctrl+h"];
     ToggleSidebar "toggle-sidebar" "Show Sidebar" "View" ["f9"];
     RememberView "remember-view" "Remember View of This Folder" "View" [];
+    Git "git" "Git Repository" "View" ["ctrl+g"];
     Palette "palette" "All Commands" "Window" ["ctrl+shift+p"];
     Preferences "preferences" "Preferences" "Window" ["ctrl+,"];
     EditConfig "edit-config" "Edit Config File" "Window" [];

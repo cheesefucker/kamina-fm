@@ -942,3 +942,95 @@ fn copying_tells_how_long() {
     ui.send(Message::Pause(id));
     assert_eq!(ui.app.operations[0].detail().unwrap(), "60.0 MB of 2.0 GB · paused");
 }
+
+#[test]
+fn repositories_tell_about_themselves() {
+    use crate::app::GitPart;
+    use crate::git::{Branch, Change, Commit, Details, Repo, Status};
+    let mut ui = Ui::new("");
+    let (root, before) = (ui.root.clone(), ui.app.pane_size());
+    ui.send(Message::Act(Action::Git));
+    assert!(ui.app.dialog.is_none(), "there is nothing to show");
+    ui.send(Message::CloseToast);
+    let states = [
+        ("notes.txt", Status::New),
+        ("Projects/kamina/src/view.rs", Status::Modified),
+        ("main.rs", Status::Modified),
+        ("budget.ods", Status::Staged),
+        ("old.txt", Status::Deleted),
+        ("song.mp3", Status::Conflict),
+    ];
+    let commit = |id: &str, subject: &str, refs: &str| Commit {
+        id: id.into(),
+        author: "Simon".into(),
+        time: 1_790_000_000,
+        refs: refs.into(),
+        subject: subject.into(),
+    };
+    let repo = Repo {
+        root: root.clone(),
+        data: root.join(".git"),
+        branch: Some("feature/git-details".into()),
+        id: "7c1d3b2".into(),
+        upstream: Some("origin/feature/git-details".into()),
+        ahead: 2,
+        behind: 1,
+        stashes: 1,
+        doing: Some(crate::git::Doing::Merge),
+        changes: states.map(|(name, status)| Change { path: root.join(name), status }).into(),
+        last: Some(commit("7c1d3b2", "release 0.2.0", "")),
+    };
+    let marks: std::collections::HashMap<_, _> =
+        states.iter().map(|(name, s)| (root.join(name.split('/').next().unwrap()), *s)).collect();
+    let show = |ui: &mut Ui, repo: &Repo| {
+        let (tab, marks, repo) = (ui.app.tab().id, marks.clone(), Some(Arc::new(repo.clone())));
+        ui.send(Message::Git { tab, dir: root.clone(), marks, repo });
+    };
+    show(&mut ui, &repo);
+    assert_eq!(ui.app.pane_size().height, before.height - crate::app::GIT);
+    let photo = ui.item("photo.png");
+    ui.click(photo, Button::Left);
+    assert_eq!(ui.selected(), ["photo.png"]);
+    ui.shot("git-grid");
+    ui.send(Message::Act(Action::ViewList));
+    ui.shot("git-list");
+    ui.send(Message::SetTheme("rose-pine-dawn".into()));
+    ui.send(Message::Set("", "language", "ru".into()));
+    ui.shot("git-light");
+    ui.send(Message::Set("", "language", "en".into()));
+    ui.click(Point::new(500.0, ui.app.size.height - 25.0), Button::Left);
+    assert!(matches!(ui.app.dialog, Some(Dialog::Git { part: GitPart::Changes, .. })), "the line opens the details");
+    let branch = |name: &str, current| Branch { name: name.into(), time: 1_790_000_000, current, subject: "x".into() };
+    let details = Details {
+        log: vec![
+            commit("7c1d3b2", "release 0.2.0", "HEAD -> feature/git-details, tag: v0.2.0"),
+            commit("652fb47", "add quick look, bulk rename, command list, redo, network and encrypted drives", ""),
+        ],
+        commits: 42,
+        branches: vec![branch("feature/git-details", true), branch("main", false)],
+        remote: Some("https://github.com/someone/something.git".into()),
+        tag: Some("v0.2.0".into()),
+        lines: [(root.join("main.rs"), (120, 14))].into(),
+    };
+    ui.send(Message::GitDetails("/elsewhere".into(), Arc::new(Details::default())));
+    assert!(matches!(ui.app.dialog, Some(Dialog::Git { details: None, .. })));
+    ui.send(Message::GitDetails(root.clone(), Arc::new(details)));
+    ui.shot("git-changes");
+    ui.send(Message::GitPart(GitPart::Commits));
+    ui.shot("git-commits");
+    ui.send(Message::GitPart(GitPart::Branches));
+    ui.shot("git-branches");
+    ui.send(Message::GitShow(root.join("main.rs")));
+    ui.load();
+    assert!(ui.app.dialog.is_none());
+    assert_eq!(ui.selected(), ["main.rs"]);
+    ui.send(Message::Act(Action::Properties));
+    ui.send(Message::LastCommit(root.join("main.rs"), Some(commit("652fb47", "add quick look", ""))));
+    ui.shot("git-properties");
+    ui.send(Message::CloseDialog);
+    // The line stays inside the repository and goes away outside of it.
+    ui.send(Message::Go(Location::Dir(root.join("Music"))));
+    assert!(ui.app.repo.is_some() && ui.app.marks.is_empty());
+    ui.send(Message::Go(Location::Dir(root.parent().unwrap().into())));
+    assert!(ui.app.repo.is_none());
+}

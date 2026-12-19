@@ -184,11 +184,27 @@ impl App {
         let tab = self.tab().id;
         background(
             move || {
-                // In a work tree made by "git worktree" this is a file, and nothing in it changes.
-                let repo = dir.ancestors().map(|d| d.join(".git")).find(|d| d.exists()).filter(|d| d.is_dir());
-                (git::status(&dir), repo, dir)
+                let (marks, repo) = git::status(&dir);
+                (marks, repo.map(Arc::new), dir)
             },
             move |(marks, repo, dir)| Message::Git { tab, dir, marks, repo },
+        )
+    }
+
+    /// Forgets the marks of the last folder, and the repository if that was left too.
+    pub(super) fn leave_repo(&mut self) {
+        self.marks.clear();
+        let here = self.here();
+        if self.repo.as_ref().is_some_and(|r| !here.is_some_and(|h| h.starts_with(&r.root))) {
+            self.repo = None;
+        }
+    }
+
+    fn load_details(&self) -> Task<Message> {
+        let Some(repo) = self.repo.clone() else { return Task::none() };
+        background(
+            move || (repo.root.clone(), Arc::new(git::details(&repo))),
+            |(root, details)| Message::GitDetails(root, details),
         )
     }
 
@@ -384,6 +400,15 @@ impl App {
                 self.notify(t!("This folder keeps its view and sorting"), false, false)
             }
             Action::Palette => self.open_palette(),
+            Action::Git => {
+                let Some(repo) = &self.repo else {
+                    return self.notify(t!("This folder is not in a Git repository"), false, false);
+                };
+                let part = if repo.changes.is_empty() { GitPart::Commits } else { GitPart::Changes };
+                self.dialog = Some(Dialog::Git { part, details: None });
+                // Changes in other folders are not watched, so the list may be old.
+                Task::batch([self.refresh_marks(), self.load_details()])
+            }
             _ => Task::none(),
         }
     }
@@ -430,9 +455,48 @@ impl App {
                 self.show_preview(entry, to)
             }
             Message::Git { tab, dir, marks, repo } => {
-                if self.tab().id == tab && self.here() == Some(dir) {
-                    self.marks = marks;
-                    self.repo = repo;
+                if self.tab().id != tab || self.here() != Some(dir) {
+                    return Task::none();
+                }
+                let moved = repo.as_ref().map(|r| (&r.root, &r.id)) != self.repo.as_ref().map(|r| (&r.root, &r.id));
+                self.marks = marks;
+                self.repo = repo;
+                if moved && matches!(self.dialog, Some(Dialog::Git { .. })) {
+                    return self.load_details();
+                }
+                Task::none()
+            }
+            Message::GitDetails(root, found) => {
+                if let Some(Dialog::Git { details, .. }) = &mut self.dialog
+                    && self.repo.as_ref().is_some_and(|r| r.root == root)
+                {
+                    *details = Some(found);
+                }
+                Task::none()
+            }
+            Message::GitPart(to) => {
+                if let Some(Dialog::Git { part, .. }) = &mut self.dialog {
+                    *part = to;
+                }
+                Task::none()
+            }
+            Message::GitShow(path) => {
+                self.dialog = None;
+                // The folder of a deleted file may be gone as well.
+                let Some(folder) = path.ancestors().skip(1).find(|p| p.is_dir()).map(Path::to_path_buf) else {
+                    return Task::none();
+                };
+                let task = self.go(Location::Dir(folder));
+                if path.exists() {
+                    self.tab_mut().select_next.push(path);
+                }
+                task
+            }
+            Message::LastCommit(path, found) => {
+                if let Some(Dialog::Properties { entries, commit, .. }) = &mut self.dialog
+                    && entries.first().is_some_and(|e| e.path == path)
+                {
+                    *commit = found;
                 }
                 Task::none()
             }

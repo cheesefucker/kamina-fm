@@ -42,7 +42,7 @@ Kamina también puede:
 - abrir servidores SFTP y SMB, unidades cifradas con LUKS, y extraer memorias USB con seguridad;
 - mostrar la velocidad y el tiempo restante al copiar, pausar la copia y comprobar antes el espacio;
 - recordar la vista de cada carpeta, las carpetas frecuentes, los archivos recientes y las pestañas;
-- marcar los archivos cambiados en repositorios Git;
+- marcar los archivos cambiados en repositorios Git y mostrar la rama, los cambios, los commits y las ramas (`Ctrl+G`);
 - mostrar las descargas del navegador y ser la ventana para elegir archivos en otros programas.
 
 La interfaz está en español, inglés y ruso, según el idioma del sistema.

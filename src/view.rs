@@ -1,5 +1,5 @@
 use crate::app::{
-    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, FILTERS, Field, FilterPart, GAP, HEADER, Item, LIST_HEAD,
+    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, FILTERS, Field, FilterPart, GAP, GIT, GitPart, HEADER, Item, LIST_HEAD,
     Menu, MenuItem, Message, PATH_INPUT, SEARCH_INPUT, Spot, TABS, Toast,
 };
 use crate::archive::Format;
@@ -7,7 +7,7 @@ use crate::config::{Mode, Sort};
 use crate::entry::{Entry, Filter, Location, human_size, human_time};
 use crate::frame::{fillet, frame};
 use crate::geometry::{Geometry, PAD};
-use crate::git::Status;
+use crate::git::{self, Doing, Status};
 use crate::hit::{Pointer, hit};
 use crate::i18n::{Noun, count, tr};
 use crate::icons::{Icon, symbol};
@@ -317,6 +317,8 @@ pub fn view(app: &App) -> El<'_> {
     main = main.push(stack![swipe_hint(app), pane(app), drop_frame(app), status(app)].width(Length::Fill).height(Length::Fill));
     if app.chooser.is_some() {
         main = main.push(chooser(app));
+    } else if let Some(repo) = &app.repo {
+        main = main.push(git_line(app, repo));
     }
     let content = container(main).width(Length::Fill).height(Length::Fill).padding(Padding {
         top: 0.0,
@@ -840,31 +842,280 @@ fn picture<'a>(app: &App, entry: &Entry, size: f32) -> El<'a> {
     };
     let framed = center(art).width(size).height(size).padding(0);
     let mut layers = stack![framed];
-    if let Some(status) = app.marks.get(&entry.path) {
-        let (letter, color) = mark(&app.palette, *status);
-        let badge_size = (size * 0.28).clamp(13.0, 20.0);
-        let letter = text(letter).size(badge_size * 0.68).font(bold()).color(app.palette.background);
-        let badge = container(letter).center(badge_size).style(tinted(color, FULL));
-        layers = layers.push(container(badge).width(size).height(size));
+    // The icons of a list are too small to carry badges, so its rows show them beside the name.
+    let badge_size = (size * 0.4).clamp(20.0, 34.0);
+    let p = &app.palette;
+    if let Some(status) = app.marks.get(&entry.path).filter(|_| big) {
+        let (icon, _, color) = mark(p, *status);
+        let badge = badge(p, icon, badge_size, color);
+        layers = layers.push(container(badge).width(size).height(size).align_x(Alignment::End));
     }
-    if entry.link {
-        let p = &app.palette;
-        let badge_size = (size * 0.3).clamp(10.0, 24.0);
-        let badge = container(sym("link", badge_size * 0.7, p.text)).center(badge_size).style(tinted(p.surface, FULL));
+    if entry.link && big {
+        let badge = badge(p, "link", badge_size, p.text);
         layers = layers
             .push(container(badge).width(size).height(size).align_x(Alignment::End).align_y(Alignment::End));
     }
     layers.into()
 }
 
-/// The letter and the color of a file that Git sees as changed.
-fn mark(p: &Palette, status: Status) -> (&'static str, Color) {
+/// A filled circle with an icon, set off from what is below it.
+fn badge<'a>(p: &Palette, icon: &'static str, size: f32, color: Color) -> El<'a> {
+    let ring = Color { a: 1.0, ..p.background };
+    let disc = container(shape(icon, (size * 0.72).round(), ring, true)).center(size - 4.0).style(tinted(color, FULL));
+    container(disc).center(size).style(tinted(ring, FULL)).into()
+}
+
+/// The icon, the name and the color of a file that Git sees as changed.
+fn mark(p: &Palette, status: Status) -> (&'static str, &'static str, Color) {
+    let back = p.background;
+    let dark = 0.299 * back.r + 0.587 * back.g + 0.114 * back.b < 0.5;
+    let pick = |on_dark: u32, on_light: u32| {
+        let hex = if dark { on_dark } else { on_light };
+        Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    };
     match status {
-        Status::New => ("+", p.accent),
-        Status::Staged => ("✓", p.accent),
-        Status::Modified => ("M", p.folder),
-        Status::Conflict => ("!", p.danger),
+        Status::New => ("plus", t!("New"), pick(0x7ee08a, 0x1a7f37)),
+        Status::Staged => ("check", t!("Staged"), pick(0x7cc4ff, 0x0969da)),
+        Status::Modified => ("edit", t!("Changed"), pick(0xffc857, 0x9a6700)),
+        Status::Deleted => ("minus", t!("Deleted"), p.danger),
+        Status::Conflict => ("alert", t!("Conflict"), p.danger),
     }
+}
+
+/// The name of a changed file has the color of its mark.
+fn name_color(app: &App, entry: &Entry) -> Color {
+    match app.marks.get(&entry.path) {
+        Some(status) => mark(&app.palette, *status).2,
+        None if entry.hidden() => app.palette.muted,
+        None => app.palette.text,
+    }
+}
+
+fn doing(doing: Doing) -> &'static str {
+    match doing {
+        Doing::Merge => t!("Merge in progress"),
+        Doing::Rebase => t!("Rebase in progress"),
+        Doing::CherryPick => t!("Cherry-pick in progress"),
+        Doing::Revert => t!("Revert in progress"),
+        Doing::Bisect => t!("Bisect in progress"),
+    }
+}
+
+const MARKS: [Status; 5] = [Status::Conflict, Status::Modified, Status::Deleted, Status::Staged, Status::New];
+
+/// The branch, what changed and the last commit, below the files of a repository.
+fn git_line<'a>(app: &'a App, repo: &'a git::Repo) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let width = app.pane_size().width - 36.0;
+    let branch = shorten(repo.head(), (width * 0.35).max(90.0), size);
+    let mut used = text_width(&branch, size) * 1.08 + 40.0;
+    let mut bar = row![
+        sym(if repo.branch.is_some() { "branch" } else { "commit" }, 20.0, p.accent),
+        text(branch).size(size).font(bold()).wrapping(text::Wrapping::None)
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    for (icon, number) in [("up", repo.ahead), ("down", repo.behind)] {
+        if number > 0 {
+            let label = number.to_string();
+            used += text_width(&label, size) + 28.0;
+            bar = bar.push(row![sym(icon, 18.0, p.muted), text(label).size(size).color(p.muted)].align_y(Alignment::Center));
+        }
+    }
+    if let Some(state) = repo.doing {
+        used += text_width(doing(state), size - 1.0) + 32.0;
+        bar = bar.push(pill(doing(state), size - 1.0, p.danger));
+    }
+    for status in MARKS {
+        let number = repo.count(status);
+        if number > 0 {
+            let (icon, _, color) = mark(p, status);
+            let label = number.to_string();
+            used += text_width(&label, size) + 36.0;
+            let part = row![sym(icon, 18.0, color), text(label).size(size).color(color)].spacing(3);
+            bar = bar.push(part.align_y(Alignment::Center));
+        }
+    }
+    if repo.changes.is_empty() {
+        used += text_width(t!("No changes"), size) + 10.0;
+        bar = bar.push(text(t!("No changes")).size(size).color(p.muted).wrapping(text::Wrapping::None));
+    }
+    bar = bar.push(space().width(Length::Fill));
+    if let Some(last) = &repo.last {
+        let time = human_time(last.time);
+        let room = width - used - text_width(&time, size) - 50.0;
+        if room > 70.0 {
+            let label = format!("{} · {time}", shorten(&last.subject, room, size));
+            bar = bar.push(sym("commit", 18.0, p.muted));
+            bar = bar.push(text(label).size(size).color(p.muted).wrapping(text::Wrapping::None));
+        }
+    }
+    let line = button(bar.height(Length::Fill))
+        .width(Length::Fill)
+        .height(GIT - GAP)
+        .padding([0, 14])
+        .style(flat(p, false, FULL))
+        .on_press(Message::Act(Action::Git));
+    container(line).height(GIT).padding(Padding { top: GAP, ..Padding::ZERO }).clip(true).into()
+}
+
+/// A word on a light shade of its color.
+fn pill<'a>(label: &'a str, size: f32, color: Color) -> El<'a> {
+    container(text(label).size(size).color(color).wrapping(text::Wrapping::None))
+        .padding([3, 10])
+        .style(tinted(alpha(color, 0.16), FULL))
+        .into()
+}
+
+fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let Some(repo) = &app.repo else { return space().into() };
+    let room = (660.0 * stretch(size)).min(app.size.width - 24.0) - 48.0;
+    let fact = |icon: &'static str, label: &'a str, value: String| {
+        row![
+            sym(icon, 20.0, p.muted),
+            text(label).size(size).color(p.muted).width(130.0 * stretch(size)),
+            text(shorten(&value, room - 130.0 * stretch(size) - 44.0, size)).size(size).wrapping(text::Wrapping::None)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+    };
+    let mut name = row![
+        sym("branch", 26.0, p.accent),
+        text(shorten(repo.head(), room * 0.6, size + 6.0)).size(size + 6.0).font(bold()).wrapping(text::Wrapping::None)
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if repo.branch.is_none() {
+        name = name.push(pill(t!("no branch"), size - 1.0, p.muted));
+    }
+    if let Some(state) = repo.doing {
+        name = name.push(pill(doing(state), size - 1.0, p.danger));
+    }
+    let tracking = match &repo.upstream {
+        None => t!("not set").to_string(),
+        Some(name) => {
+            let state = match (repo.ahead, repo.behind) {
+                (0, 0) => t!("up to date").to_string(),
+                (ahead, 0) => t!("{} to push", ahead),
+                (0, behind) => t!("{} to pull", behind),
+                (ahead, behind) => format!("{}, {}", t!("{} to push", ahead), t!("{} to pull", behind)),
+            };
+            format!("{name} · {state}")
+        }
+    };
+    let mut facts = column![
+        fact("folder", t!("Folder"), places::pretty(&repo.root)),
+        fact("cloud", t!("Upstream"), tracking),
+    ]
+    .spacing(8);
+    if let Some(details) = details {
+        if let Some(remote) = &details.remote {
+            facts = facts.push(fact("globe", t!("Address"), remote.clone()));
+        }
+        if let Some(tag) = &details.tag {
+            facts = facts.push(fact("tag", t!("Latest tag"), tag.clone()));
+        }
+    }
+    if repo.stashes > 0 {
+        facts = facts.push(fact("archive", t!("Stashed"), repo.stashes.to_string()));
+    }
+    let chip = |label: String, to: GitPart| {
+        let chip = button(text(label).size(size)).padding([8, 16]).on_press(Message::GitPart(to));
+        if part == to { chip.style(filled(p.accent, p.on_accent)) } else { chip.style(soft(p)) }
+    };
+    let commits = details.map_or(String::new(), |d| format!(" {}", d.commits));
+    let branches = details.map_or(String::new(), |d| format!(" {}", d.branches.len()));
+    let mut parts = row![
+        chip(format!("{} {}", t!("Changes"), repo.changes.len()), GitPart::Changes),
+        chip(format!("{}{commits}", t!("Commits")), GitPart::Commits),
+        chip(format!("{}{branches}", t!("Branches")), GitPart::Branches),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let (added, removed) = details.map_or((0, 0), |d| d.lines.values().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)));
+    let (green, red) = (mark(p, Status::New).2, p.danger);
+    let lines = |added: u64, removed: u64| {
+        row![text(format!("+{added}")).size(size - 1.0).color(green), text(format!("−{removed}")).size(size - 1.0).color(red)]
+            .spacing(6)
+    };
+    if added + removed > 0 {
+        parts = parts.push(space().width(Length::Fill)).push(lines(added, removed));
+    }
+    let empty = |label: &'a str| center(text(label).size(size).color(p.muted)).height(120);
+    let inner = room - 44.0;
+    let mut list = column![].spacing(2).padding(Padding { right: 12.0, ..Padding::ZERO });
+    match (part, details) {
+        (GitPart::Changes, _) if repo.changes.is_empty() => list = list.push(empty(t!("No changes"))),
+        (GitPart::Changes, _) => {
+            let mut changes: Vec<_> = repo.changes.iter().collect();
+            changes.sort_by_key(|c| MARKS.iter().position(|s| *s == c.status));
+            for change in changes.iter().take(300) {
+                let (icon, label, color) = mark(p, change.status);
+                let path = change.path.strip_prefix(&repo.root).unwrap_or(&change.path).to_string_lossy();
+                let mut line = row![
+                    badge(p, icon, 24.0, color),
+                    text(shorten(&path, inner - text_width(label, size) - 150.0, size))
+                        .size(size)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center);
+                if let Some((added, removed)) = details.and_then(|d| d.lines.get(&change.path)) {
+                    line = line.push(lines(*added, *removed));
+                }
+                let line = line.push(pill(label, size - 2.0, color));
+                let show = Message::GitShow(change.path.clone());
+                list = list.push(button(line).width(Length::Fill).padding([5, 8]).style(flat(p, false, MEDIUM)).on_press(show));
+            }
+            if changes.len() > 300 {
+                let more = t!("more than {}", count(300, Noun::File));
+                list = list.push(container(text(more).size(size).color(p.muted)).padding([6, 8]));
+            }
+        }
+        (_, None) => list = list.push(empty(t!("Loading…"))),
+        (GitPart::Commits, Some(details)) if details.log.is_empty() => list = list.push(empty(t!("No commits yet"))),
+        (GitPart::Commits, Some(details)) => {
+            for commit in &details.log {
+                let refs = shorten(&commit.refs, inner * 0.35, size - 2.0);
+                let free = inner - if refs.is_empty() { 60.0 } else { text_width(&refs, size - 2.0) + 90.0 };
+                let mut top = row![text(shorten(&commit.subject, free, size)).size(size).wrapping(text::Wrapping::None)]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                if !refs.is_empty() {
+                    let label = text(refs).size(size - 2.0).color(p.accent).wrapping(text::Wrapping::None);
+                    top = top.push(container(label).padding([2, 8]).style(tinted(alpha(p.accent, 0.16), FULL)));
+                }
+                let about = format!("{} · {} · {}", commit.id, commit.author, human_time(commit.time));
+                let about = text(shorten(&about, inner - 60.0, size - 1.0)).size(size - 1.0).color(p.muted);
+                let line = row![sym("commit", 22.0, p.muted), column![top, about].spacing(2)].spacing(10);
+                list = list.push(container(line.align_y(Alignment::Center)).padding([5, 8]));
+            }
+        }
+        (GitPart::Branches, Some(details)) => {
+            for branch in &details.branches {
+                let color = if branch.current { p.accent } else { p.muted };
+                let name = text(shorten(&branch.name, inner * 0.6, size)).size(size).wrapping(text::Wrapping::None);
+                let name = if branch.current { name.font(bold()).color(p.accent) } else { name };
+                let about = format!("{} · {}", human_time(branch.time), branch.subject);
+                let about = text(shorten(&about, inner - 60.0, size - 1.0)).size(size - 1.0).color(p.muted);
+                let icon = sym(if branch.current { "check" } else { "branch" }, 22.0, color);
+                let line = row![icon, column![name, about].spacing(2)].spacing(10).align_y(Alignment::Center);
+                list = list.push(container(line).padding([5, 8]));
+            }
+        }
+    }
+    let height = (app.size.height - 400.0).clamp(140.0, 340.0);
+    let list = scrollable(list).height(height).width(Length::Fill).direction(thin()).style(scroll_style(p));
+    let close = button(text(t!("Close")).size(size).align_x(Alignment::Center).width(Length::Fill))
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(soft(p))
+        .on_press(Message::CloseDialog);
+    column![name, facts, parts, container(list).padding([10, 10]).style(tinted(p.hover(), LARGE)), close].spacing(14).into()
 }
 
 fn item_style(app: &App, index: usize) -> impl Fn(&iced::Theme) -> container::Style + use<> {
@@ -896,7 +1147,7 @@ fn cell(app: &App, geo: Geometry, index: usize) -> El<'_> {
     let entry = &app.tab().shown[index];
     let size = app.config.font.size;
     let label = two_lines(&entry.name, geo.cell.width - 22.0, size);
-    let color = if entry.hidden() { app.palette.muted } else { app.palette.text };
+    let color = name_color(app, entry);
     let content = column![
         picture(app, entry, app.zoom),
         text(label)
@@ -920,12 +1171,32 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
     let widths = columns(app);
     let icon = (app.line() * 1.3).round();
     let room = geo.cell.width - widths.size - widths.kind - widths.modified - icon - 38.0;
-    let color = if entry.hidden() { p.muted } else { p.text };
+    let color = name_color(app, entry);
+    let mut badges = row![].spacing(6).align_y(Alignment::Center);
+    let mut taken = 0.0;
+    if entry.link {
+        badges = badges.push(badge(p, "link", icon.min(26.0), p.text));
+        taken += icon.min(26.0) + 10.0;
+    }
+    if let Some(status) = app.marks.get(&entry.path) {
+        let (icon_name, label, color) = mark(p, *status);
+        let wide = text_width(label, size - 2.0) + 30.0;
+        if room > 260.0 {
+            badges = badges.push(pill(label, size - 2.0, color));
+            taken += wide;
+        } else {
+            badges = badges.push(badge(p, icon_name, icon.min(26.0), color));
+            taken += icon.min(26.0) + 10.0;
+        }
+    }
+    let room = room - taken;
     let mut content = row![
         space().width(10),
         picture(app, entry, icon),
         space().width(12),
         text(shorten(&entry.name, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
+        badges,
+        space().width(if taken > 0.0 { 12.0 } else { 0.0 }),
     ]
     .align_y(Alignment::Center);
     let size_text = if entry.dir { "—".into() } else { human_size(entry.size) };
@@ -1203,7 +1474,7 @@ fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
     let layer = container(opaque(body))
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(Padding { bottom: 22.0, left: app.sidebar_width(), ..Padding::ZERO })
+        .padding(Padding { bottom: 22.0 + app.foot(), left: app.sidebar_width(), ..Padding::ZERO })
         .align_x(Alignment::Center)
         .align_y(Alignment::End);
     appear(app, layer, toast.id, 0.0, 18.0).leaving(leaving).into()
@@ -1310,6 +1581,7 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
         Duplicate => "copy",
         Link | PasteLink => "link",
         Palette => "commands",
+        Git => "branch",
         Connect => "server",
         Jump => "jump",
         Recent => "history",
@@ -1478,7 +1750,10 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             );
             (500.0, body.into())
         }
-        Dialog::Properties { entries, size: total, space } => (450.0, properties(app, entries, *total, *space)),
+        Dialog::Properties { entries, size: total, space, commit } => {
+            (450.0, properties(app, entries, *total, *space, commit.as_ref()))
+        }
+        Dialog::Git { part, details } => (660.0, git_dialog(app, *part, details.as_deref())),
         Dialog::Preview { entry, content, page } => (app.size.width, preview(app, entry, content.as_deref(), *page)),
         Dialog::Renames { pattern, plan, .. } => (620.0, renames(app, pattern, plan)),
         Dialog::Palette { items, filter, selected, jump } => {
@@ -1615,7 +1890,13 @@ fn confirm<'a>(
         .into()
 }
 
-fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u64)>, space: Option<Space>) -> El<'a> {
+fn properties<'a>(
+    app: &'a App,
+    entries: &'a [Arc<Entry>],
+    total: Option<(u64, u64)>,
+    space: Option<Space>,
+    commit: Option<&git::Commit>,
+) -> El<'a> {
     use std::os::unix::fs::PermissionsExt;
     let p = &app.palette;
     let size = app.config.font.size;
@@ -1650,6 +1931,13 @@ fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u
             body = body.push(line(t!("Link to"), target.display().to_string()));
         }
         body = body.push(line(if one.trash.is_some() { t!("Deleted") } else { t!("Modified") }, human_time(one.mtime)));
+        if let Some(status) = app.marks.get(&one.path) {
+            body = body.push(line("Git", mark(p, *status).1.into()));
+        }
+        if let Some(commit) = commit {
+            let about = format!("{}\n{} · {} · {}", commit.subject, commit.id, commit.author, human_time(commit.time));
+            body = body.push(line(t!("Last commit"), about));
+        }
         if let Ok(meta) = std::fs::metadata(&one.path) {
             let mode = meta.permissions().mode();
             body = body.push(line(t!("Permissions"), mode_string(mode)));

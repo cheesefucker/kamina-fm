@@ -43,6 +43,8 @@ pub const LIST_HEAD: f32 = 40.0;
 pub const FILTERS: f32 = 44.0;
 /// The bar with the buttons of the file chooser.
 pub const CHOOSER: f32 = 60.0;
+/// The line about the Git repository.
+pub const GIT: f32 = 42.0;
 /// Space between the files and the edges of the window.
 pub const GAP: f32 = 8.0;
 pub const PATH_INPUT: &str = "path";
@@ -105,7 +107,8 @@ pub enum Dialog {
     Compress { items: Vec<PathBuf>, text: String, format: Format },
     ExtractTo { archives: Vec<PathBuf>, text: String },
     Password { name: String, wrong: bool, text: String, reply: mpsc::Sender<Option<String>> },
-    Properties { entries: Vec<Arc<Entry>>, size: Option<(u64, u64)>, space: Option<Space> },
+    Properties { entries: Vec<Arc<Entry>>, size: Option<(u64, u64)>, space: Option<Space>, commit: Option<git::Commit> },
+    Git { part: GitPart, details: Option<Arc<git::Details>> },
     Preview { entry: Arc<Entry>, content: Option<Arc<Content>>, page: usize },
     Renames { entries: Vec<Arc<Entry>>, pattern: Pattern, plan: Arc<Plan> },
     Palette { items: Arc<Vec<Item>>, filter: String, selected: usize, jump: bool },
@@ -115,6 +118,13 @@ pub enum Dialog {
     OpenWith { files: Vec<PathBuf>, apps: Vec<apps::App>, filter: String },
     Preferences,
     Shortcuts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitPart {
+    Changes,
+    Commits,
+    Branches,
 }
 
 #[derive(Debug, Clone)]
@@ -251,7 +261,12 @@ pub enum Message {
     PreviewPage(usize),
     Pick(usize),
     Jumps(Vec<PathBuf>),
-    Git { tab: u64, dir: PathBuf, marks: HashMap<PathBuf, git::Status>, repo: Option<PathBuf> },
+    Git { tab: u64, dir: PathBuf, marks: HashMap<PathBuf, git::Status>, repo: Option<Arc<git::Repo>> },
+    GitDetails(PathBuf, Arc<git::Details>),
+    GitPart(GitPart),
+    /// Shows a changed file in its folder.
+    GitShow(PathBuf),
+    LastCommit(PathBuf, Option<git::Commit>),
     Filter(Filter),
     FilterMenu(FilterPart, Point),
     SetMode(PathBuf, u32),
@@ -357,7 +372,7 @@ pub struct App {
     state_file: PathBuf,
     closed: Vec<Closed>,
     pub marks: HashMap<PathBuf, git::Status>,
-    repo: Option<PathBuf>,
+    pub repo: Option<Arc<git::Repo>>,
     pub root_space: Option<Space>,
     pub chooser: Option<Chooser>,
     pending: Vec<Vec<Combo>>,
@@ -532,7 +547,7 @@ impl App {
             Location::Trash => places::xdg("XDG_DATA_HOME", ".local/share").join("Trash/info"),
             Location::Recent => self.state_file.parent().map(Path::to_path_buf).unwrap_or_default(),
         };
-        let files: Vec<_> = std::iter::once(files).chain(self.repo.clone()).collect();
+        let files: Vec<_> = std::iter::once(files).chain(self.repo.as_ref().map(|r| r.data.clone())).collect();
         let frames = if self.sidebar_motion.is_animating(self.now) {
             window::frames().map(Message::Frame)
         } else {
@@ -588,7 +603,11 @@ impl App {
 
     /// Height of the bar below the files.
     pub fn foot(&self) -> f32 {
-        if self.chooser.is_some() { CHOOSER } else { 0.0 }
+        match (&self.chooser, &self.repo) {
+            (Some(_), _) => CHOOSER,
+            (None, Some(_)) => GIT,
+            (None, None) => 0.0,
+        }
     }
 
     /// Where the files start in the window.
@@ -687,7 +706,7 @@ impl App {
         self.new_scene(0.0);
         self.search_generation.fetch_add(1, Ordering::Relaxed);
         self.tab_mut().searching = false;
-        self.marks.clear();
+        self.leave_repo();
         self.keep_tabs();
         Task::batch([self.reload(), self.scroll_to(self.tab().scroll)])
     }
@@ -733,7 +752,7 @@ impl App {
         tab.anchor = None;
         tab.select_next.clear();
         tab.fresh = Some(scroll);
-        self.marks.clear();
+        self.leave_repo();
         self.use_view();
         self.remember_visit();
         self.keep_tabs();
@@ -1261,7 +1280,7 @@ impl App {
                 Task::batch([clear, self.start(Job::Move { items: clip.paths, dest })])
             }
             Message::FolderSize(paths, total, free) => {
-                if let Some(Dialog::Properties { entries, size, space }) = &mut self.dialog
+                if let Some(Dialog::Properties { entries, size, space, .. }) = &mut self.dialog
                     && entries.iter().map(|e| &e.path).eq(paths.iter())
                 {
                     *size = Some(total);
@@ -1837,16 +1856,24 @@ impl App {
                     return Task::none();
                 }
                 let paths: Vec<_> = entries.iter().map(|e| e.path.clone()).collect();
-                self.dialog = Some(Dialog::Properties { entries, size: None, space: None });
+                self.dialog = Some(Dialog::Properties { entries, size: None, space: None, commit: None });
+                let commit = match (paths.as_slice(), &self.repo) {
+                    ([one], Some(repo)) if one.starts_with(&repo.root) => {
+                        let (path, key) = (one.clone(), one.clone());
+                        background(move || git::last_commit(&path), move |found| Message::LastCommit(key, found))
+                    }
+                    _ => Task::none(),
+                };
                 let key = paths.clone();
-                background(
+                let sizes = background(
                     move || {
                         let total =
                             paths.iter().map(|p| ops::folder_size(p)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
                         (total, paths.first().and_then(|p| places::space(p)))
                     },
                     move |(total, space)| Message::FolderSize(key, total, space),
-                )
+                );
+                Task::batch([commit, sizes])
             }
             Action::SelectAll => {
                 let tab = self.tab_mut();
@@ -2058,7 +2085,7 @@ impl App {
                 }
             }
             Some(Dialog::Conflict { .. }) | None => Task::none(),
-            Some(Dialog::Properties { .. } | Dialog::Preferences | Dialog::Shortcuts) => self.close_dialog(),
+            Some(Dialog::Properties { .. } | Dialog::Git { .. } | Dialog::Preferences | Dialog::Shortcuts) => self.close_dialog(),
             Some(other) => self.submit_tools(other),
         }
     }

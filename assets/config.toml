@@ -50,7 +50,7 @@ thumbnails = true
 single_click = false
 # Typing searches the open folder; true also looks into the folders below
 recursive_search = false
-# Marks changed and new files in Git repositories
+# Marks changed and new files in Git repositories and shows the branch below the files
 git = true
 
 [sidebar]
