@@ -200,8 +200,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Motion<'_, Messag
         if alpha <= 0.0 && self.leaving {
             return;
         }
+        // Scroll areas and stacks clip themselves to the viewport, which must not move along.
+        let visible = if self.clip {
+            layout.bounds().intersection(viewport).unwrap_or_default() - offset
+        } else {
+            *viewport
+        };
         let mut draw = |renderer: &mut iced::Renderer| {
-            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, &visible);
         };
         if offset == Vector::ZERO && alpha >= 1.0 {
             return draw(renderer);

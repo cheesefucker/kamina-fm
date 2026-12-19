@@ -95,7 +95,7 @@ xdg-mime default kamina.desktop inode/directory
 | Teclas | Acción |
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Escribir una ruta; `Tab` la completa |
-| cualquier letra | Buscar en esta carpeta y sus subcarpetas |
+| cualquier letra | Buscar en esta carpeta |
 | `F4`, `Ctrl+.` | Abrir una terminal aquí |
 | `Backspace`, `Alt+←` / `Alt+→` | Atrás / adelante |
 | `Alt+↑` | Carpeta superior |

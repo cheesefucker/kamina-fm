@@ -42,7 +42,8 @@ descending = false
 folders_first = true
 thumbnails = true
 single_click = false
-recursive_search = true
+# Typing searches the open folder; true also looks into the folders below
+recursive_search = false
 
 [sidebar]
 show = true

@@ -502,3 +502,49 @@ fn popups_leave_and_the_sidebar_slides() {
     ui.send(Message::Frame(Instant::now() + Duration::from_secs(1)));
     assert_eq!(ui.app.sidebar_width(), 0.0);
 }
+
+#[test]
+fn swiped_files_stay_off_the_sidebar() {
+    let mut ui = Ui::new("");
+    let pictures = tempfile::tempdir().unwrap();
+    let sidebar = |ui: &mut Ui, name: &str| {
+        let settings = iced::Settings { default_font: test_font(), ..Default::default() };
+        let mut simulator = Simulator::with_size(settings, ui.app.size, view(&ui.app));
+        let file = pictures.path().join(name);
+        assert!(simulator.snapshot(&ui.app.theme()).unwrap().matches_image(&file).unwrap());
+        let file = fs::read_dir(pictures.path()).unwrap().flatten().find(|f| {
+            f.file_name().to_string_lossy().starts_with(name)
+        });
+        let picture = ::image::open(file.unwrap().path()).unwrap().to_rgba8();
+        let scale = picture.width() as f32 / ui.app.size.width;
+        let width = (ui.app.sidebar_width() * scale) as u32;
+        ::image::imageops::crop_imm(&picture, 0, 0, width, picture.height()).to_image()
+    };
+    let (root, music) = (ui.root.clone(), ui.root.join("Music"));
+    ui.send(Message::Go(Location::Dir(music)));
+    ui.send(Message::Act(Action::Back));
+    assert_eq!(ui.app.tab().location, Location::Dir(root));
+    ui.send(Message::Act(Action::SelectAll));
+    for mode in [Action::ViewGrid, Action::ViewList] {
+        // The second size is too low for all files, so the view scrolls.
+        for height in [900.0, 330.0] {
+            let name = format!("{mode:?}{height}");
+            ui.send(Message::Act(mode));
+            ui.send(Message::Resized(Size::new(900.0, height)));
+            let still = sidebar(&mut ui, &format!("{name}-still"));
+            ui.send(Message::Pane(crate::hit::Pointer::Swipe(-200.0)));
+            assert!(ui.app.swipe_shift().0 < 0.0);
+            assert!(still == sidebar(&mut ui, &format!("{name}-swiped")), "{name}");
+            ui.app.swipe = None;
+        }
+    }
+}
+
+#[test]
+fn typing_stays_in_the_folder() {
+    let mut ui = Ui::new("");
+    fs::write(ui.root.join("Music/song-below.mp3"), "").unwrap();
+    ui.send(Message::SearchEdit("song".into()));
+    assert!(!ui.app.tab().searching);
+    assert_eq!(ui.app.tab().shown.len(), 1);
+}

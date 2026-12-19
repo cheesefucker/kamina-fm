@@ -152,7 +152,7 @@ impl Default for View {
             folders_first: true,
             thumbnails: true,
             single_click: false,
-            recursive_search: true,
+            recursive_search: false,
         }
     }
 }

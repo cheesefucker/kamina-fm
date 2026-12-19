@@ -95,7 +95,7 @@ xdg-mime default kamina.desktop inode/directory
 | Keys | Action |
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Type a path; `Tab` completes it |
-| any letter | Search in this folder and below |
+| any letter | Search in this folder |
 | `F4`, `Ctrl+.` | Open a terminal here |
 | `Backspace`, `Alt+←` / `Alt+→` | Back / forward |
 | `Alt+↑` | Parent folder |
