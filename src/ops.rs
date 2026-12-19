@@ -1,3 +1,5 @@
+use crate::archive::{self, Format};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -16,6 +18,8 @@ pub enum Job {
     Delete(Vec<PathBuf>),
     Restore(Vec<trash::TrashItem>),
     Purge(Vec<trash::TrashItem>),
+    Extract { archives: Vec<PathBuf>, dest: PathBuf },
+    Compress { items: Vec<PathBuf>, target: PathBuf, format: Format },
     Undo(Undo),
 }
 
@@ -44,6 +48,7 @@ pub struct Reply {
 pub enum Event {
     Progress { id: u64, done: u64, total: u64, name: String },
     Conflict { name: String, dir: bool, more: bool, reply: mpsc::Sender<Reply> },
+    Password { name: String, wrong: bool, reply: mpsc::Sender<Option<String>> },
     Done { id: u64, message: String, undo: Option<Undo>, errors: Vec<String>, select: Vec<PathBuf> },
 }
 
@@ -335,6 +340,81 @@ impl Run<'_> {
         (pairs, fresh)
     }
 
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn tick(&mut self, bytes: u64, path: &Path) -> io::Result<()> {
+        // Not `cancelled()`: readers silently retry after an interruption.
+        if self.stopped() {
+            return Err(io::Error::other(CANCELLED));
+        }
+        self.step(bytes, path);
+        Ok(())
+    }
+
+    fn scratch(&self, dir: &Path) -> PathBuf {
+        dir.join(format!(".kamina-{}-x{}.part", std::process::id(), self.id))
+    }
+
+    /// Unpacks into a hidden folder first. One item is then moved out as it is,
+    /// several get a folder named after the archive. Nothing is ever overwritten.
+    fn extract(&mut self, archive: &Path, dest: &Path) -> io::Result<Option<PathBuf>> {
+        let temp = self.scratch(dest);
+        let before = self.done;
+        let mut password: Option<String> = None;
+        loop {
+            self.done = before;
+            fs::create_dir(&temp)?;
+            let unpacked = archive::extract(
+                archive,
+                &temp,
+                password.as_deref(),
+                &RefCell::new(&mut |bytes| self.tick(bytes, archive)),
+            );
+            let result = match unpacked {
+                Ok(()) if !self.stopped() => settle(archive, &temp, dest).map_err(archive::Error::Io),
+                Ok(()) => Err(archive::Error::Io(cancelled())),
+                Err(e) => Err(e),
+            };
+            let _ = fs::remove_dir_all(&temp);
+            match result {
+                Ok(path) => return Ok(Some(path)),
+                Err(_) if self.stopped() => return Ok(None),
+                Err(archive::Error::Io(e)) => return Err(e),
+                Err(archive::Error::Password(wrong)) => {
+                    let (reply, answer) = mpsc::channel();
+                    let name = archive.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    (self.send)(Event::Password { name, wrong, reply });
+                    password = answer.recv().unwrap_or(None);
+                    if password.is_none() {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+
+    fn compress(&mut self, items: &[PathBuf], target: &Path, format: Format) -> io::Result<Option<PathBuf>> {
+        let temp = self.scratch(target.parent().unwrap_or(Path::new("/")));
+        self.total = items.iter().map(|p| measure(p)).sum();
+        let packed =
+            archive::compress(items, &temp, format, &RefCell::new(&mut |bytes| self.tick(bytes, target)));
+        let result = match packed {
+            _ if self.stopped() => Ok(None),
+            Ok(()) => {
+                let target = if exists(target) { free_name(target, false) } else { target.to_path_buf() };
+                fs::rename(&temp, &target).map(|()| Some(target))
+            }
+            Err(archive::Error::Io(e)) => Err(e),
+            Err(archive::Error::Password(_)) => Ok(None),
+        };
+        if !matches!(result, Ok(Some(_))) {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+
     fn each(&mut self, paths: &[PathBuf], mut act: impl FnMut(&Path) -> Result<(), String>) -> Vec<PathBuf> {
         let mut ok = Vec::new();
         self.total = paths.len() as u64;
@@ -350,6 +430,24 @@ impl Run<'_> {
         }
         ok
     }
+}
+
+fn settle(archive: &Path, temp: &Path, dest: &Path) -> io::Result<PathBuf> {
+    let items: Vec<_> = fs::read_dir(temp)?.collect::<Result<_, _>>()?;
+    let (from, name) = match items.as_slice() {
+        [] => return Err(io::Error::other("the archive is empty")),
+        [one] => (one.path(), one.file_name()),
+        _ => {
+            let name = archive.file_name().unwrap_or_default().to_string_lossy().to_string();
+            (temp.to_path_buf(), archive::stem(&name).into())
+        }
+    };
+    let mut target = dest.join(name);
+    if exists(&target) {
+        target = free_name(&target, false);
+    }
+    fs::rename(from, &target)?;
+    Ok(target)
 }
 
 pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
@@ -397,6 +495,37 @@ pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
             }
             (format!("Deleted {}", plural(count, "item")), None)
         }
+        Job::Extract { archives, dest } => {
+            run.total = archives.iter().map(|a| archive::work(a)).sum();
+            if let Err(e) = fs::create_dir_all(&dest) {
+                run.fail(&dest, e);
+            } else {
+                for archive in &archives {
+                    if run.stopped() {
+                        break;
+                    }
+                    match run.extract(archive, &dest) {
+                        Ok(made) => select.extend(made),
+                        Err(e) => run.fail(archive, e),
+                    }
+                }
+            }
+            let message =
+                if select.is_empty() { String::new() } else { format!("Extracted {}", plural(select.len(), "archive")) };
+            (message, (!select.is_empty()).then(|| Undo::Created(select.clone())))
+        }
+        Job::Compress { items, target, format } => match run.compress(&items, &target, format) {
+            Ok(Some(made)) => {
+                let name = made.file_name().unwrap_or_default().to_string_lossy().to_string();
+                select.push(made.clone());
+                (format!("Created {name}"), Some(Undo::Created(vec![made])))
+            }
+            Ok(None) => (String::new(), None),
+            Err(e) => {
+                run.fail(&target, e);
+                (String::new(), None)
+            }
+        },
         Job::Undo(undo) => {
             match undo {
                 Undo::Moved(pairs) => {
@@ -466,6 +595,7 @@ mod tests {
     fn go(job: Job, answer: Answer) -> Out {
         let out = RefCell::new(Out { undo: None, errors: vec![], conflicts: 0 });
         run(1, job, Arc::default(), &|event| match event {
+            Event::Password { reply, .. } => drop(reply),
             Event::Conflict { reply, .. } => {
                 out.borrow_mut().conflicts += 1;
                 reply.send(Reply { answer, all: false }).unwrap();
@@ -589,5 +719,47 @@ mod tests {
         assert_eq!(stem_len("a.tar.gz"), 1);
         assert_eq!(stem_len(".bashrc"), 7);
         assert_eq!(stem_len("folder"), 6);
+    }
+
+    #[test]
+    fn archives_pack_and_unpack() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        fs::write(at("one"), "1").unwrap();
+        fs::write(at("two"), "2").unwrap();
+        let pack = |items: &[&str], target: &str| {
+            let items = items.iter().map(|n| at(n)).collect();
+            go(Job::Compress { items, target: at(target), format: Format::Zip }, Answer::Skip)
+        };
+        assert_eq!(pack(&["one"], "single.zip").undo, Some(Undo::Created(vec![at("single.zip")])));
+        pack(&["one", "two"], "pair.zip");
+        fs::write(at("bad.zip"), "nonsense").unwrap();
+        let archives = vec![at("single.zip"), at("pair.zip"), at("bad.zip")];
+        let out = go(Job::Extract { archives, dest: at("") }, Answer::Skip);
+        assert_eq!(out.undo, Some(Undo::Created(vec![at("one (2)"), at("pair")])));
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+        assert_eq!(fs::read(at("one")).unwrap(), b"1");
+        assert_eq!(fs::read(at("pair/two")).unwrap(), b"2");
+        assert!(!fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+    }
+
+    #[test]
+    fn cancelled_archives_leave_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("big"), vec![1u8; 3 << 20]).unwrap();
+        let target = dir.path().join("big.tar.gz");
+        let items = vec![dir.path().join("big")];
+        go(Job::Compress { items: items.clone(), target: target.clone(), format: Format::TarGz }, Answer::Skip);
+        let cancel = Arc::new(AtomicBool::new(true));
+        let quiet = |event| {
+            if let Event::Done { undo, errors, .. } = event {
+                assert!(undo.is_none() && errors.is_empty(), "{errors:?}");
+            }
+        };
+        let again = dir.path().join("x.tar.gz");
+        run(2, Job::Compress { items, target: again, format: Format::TarGz }, cancel.clone(), &quiet);
+        let mut run = Run { id: 3, cancel, send: &quiet, done: 0, total: 0, last: Instant::now(), errors: vec![] };
+        assert!(run.extract(&target, dir.path()).unwrap().is_none());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

@@ -15,6 +15,23 @@ use crate::triangle;
 
 pub type Stack = layer::Stack<Layer>;
 
+// Kamina: everything drawn while the opacity is below 1 is faded, for animations.
+thread_local! {
+    static OPACITY: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub fn opacity() -> f32 {
+    OPACITY.get()
+}
+
+pub fn set_opacity(opacity: f32) {
+    OPACITY.set(opacity);
+}
+
+fn faded(color: Color) -> Color {
+    color.scale_alpha(opacity())
+}
+
 #[derive(Debug)]
 pub struct Layer {
     pub bounds: Rectangle,
@@ -49,11 +66,11 @@ impl Layer {
         let quad = Quad {
             position: [bounds.x, bounds.y],
             size: [bounds.width, bounds.height],
-            border_color: color::pack(quad.border.color),
+            border_color: color::pack(faded(quad.border.color)),
             border_radius: (quad.border.radius * transformation.scale_factor())
                 .into(),
             border_width: quad.border.width * transformation.scale_factor(),
-            shadow_color: color::pack(quad.shadow.color),
+            shadow_color: color::pack(faded(quad.shadow.color)),
             shadow_offset: (quad.shadow.offset * transformation.scale_factor())
                 .into(),
             shadow_blur_radius: quad.shadow.blur_radius
@@ -61,7 +78,7 @@ impl Layer {
             snap: quad.snap as u32,
         };
 
-        self.quads.add(quad, &background);
+        self.quads.add(quad, &background.scale_alpha(opacity()));
     }
 
     pub fn draw_paragraph(
@@ -75,7 +92,7 @@ impl Layer {
         let paragraph = Text::Paragraph {
             paragraph: paragraph.downgrade(),
             position,
-            color,
+            color: faded(color),
             clip_bounds,
             transformation,
         };
@@ -94,7 +111,7 @@ impl Layer {
         let editor = Text::Editor {
             editor: editor.downgrade(),
             position,
-            color,
+            color: faded(color),
             clip_bounds,
             transformation,
         };
@@ -113,7 +130,7 @@ impl Layer {
         let text = Text::Cached {
             content: text.content,
             bounds: Rectangle::new(position, text.bounds) * transformation,
-            color,
+            color: faded(color),
             size: text.size * transformation.scale_factor(),
             line_height: text.line_height.to_absolute(text.size)
                 * transformation.scale_factor(),
@@ -170,6 +187,7 @@ impl Layer {
             image: core::Image {
                 border_radius: image.border_radius
                     * transformation.scale_factor(),
+                opacity: image.opacity * opacity(),
                 ..image
             },
             bounds: bounds * transformation,
@@ -187,7 +205,10 @@ impl Layer {
         transformation: Transformation,
     ) {
         let svg = Image::Vector {
-            svg,
+            svg: Svg {
+                opacity: svg.opacity * opacity(),
+                ..svg
+            },
             bounds: bounds * transformation,
             clip_bounds: clip_bounds * transformation,
         };

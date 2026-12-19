@@ -10,6 +10,7 @@ pub struct Config {
     pub theme: String,
     pub icon_theme: String,
     pub terminal: String,
+    pub animations: bool,
     pub window: Window,
     pub font: Font,
     pub view: View,
@@ -40,6 +41,7 @@ pub enum AutoBool {
 #[serde(default)]
 pub struct Font {
     pub family: String,
+    pub weight: String,
     pub size: f32,
 }
 
@@ -109,6 +111,7 @@ impl Default for Config {
             theme: "adwaita-dark".into(),
             icon_theme: "kamina".into(),
             terminal: "auto".into(),
+            animations: true,
             window: Window::default(),
             font: Font::default(),
             view: View::default(),
@@ -134,7 +137,7 @@ impl Default for Window {
 
 impl Default for Font {
     fn default() -> Self {
-        Self { family: String::new(), size: 14.0 }
+        Self { family: String::new(), weight: "normal".into(), size: 14.0 }
     }
 }
 

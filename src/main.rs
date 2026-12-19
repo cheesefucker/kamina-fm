@@ -1,5 +1,6 @@
 mod app;
 mod apps;
+mod archive;
 mod builtin_themes;
 mod clip;
 mod config;
@@ -8,6 +9,7 @@ mod geometry;
 mod hit;
 mod icons;
 mod keys;
+mod motion;
 mod ops;
 mod places;
 mod theme;
@@ -18,13 +20,19 @@ mod view;
 
 use config::{AutoBool, Config};
 use entry::Location;
-use iced::{Font, Size, window};
+use iced::{Font, Size, font::Weight, window};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static FONT: OnceLock<Font> = OnceLock::new();
 
 pub fn font() -> Font {
+    #[cfg(test)]
+    if let Ok(family) = std::env::var("KAMINA_FONT") {
+        return *FONT.get_or_init(|| {
+            configured_font(&config::Font { family, weight: "medium".into(), ..Default::default() }).unwrap_or_default()
+        });
+    }
     FONT.get().copied().unwrap_or(Font::DEFAULT)
 }
 
@@ -62,6 +70,35 @@ fn font_family(setting: &str) -> Option<String> {
         .output()
         .ok()?;
     String::from_utf8(found.stdout).ok().filter(|name| !name.is_empty())
+}
+
+/// The first of `weights` that is installed as its own face. The text engine does not
+/// synthesize weights or find them in variable fonts, it switches to another font instead.
+pub fn face(family: &'static str, weights: &[Weight]) -> Option<Font> {
+    let mut system = iced::advanced::graphics::text::font_system().write().ok()?;
+    let db = system.raw().db();
+    weights.iter().copied().find_map(|weight| {
+        let number = match weight {
+            Weight::Medium => 500,
+            Weight::Semibold => 600,
+            Weight::Bold => 700,
+            _ => 400,
+        };
+        db.faces()
+            .any(|f| f.weight.0 == number && f.families.iter().any(|(name, _)| name == family))
+            .then_some(Font { weight, ..Font::with_name(family) })
+    })
+}
+
+fn configured_font(setting: &config::Font) -> Option<Font> {
+    let family: &'static str = Box::leak(font_family(&setting.family)?.into_boxed_str());
+    let weights: &[Weight] = match setting.weight.as_str() {
+        "medium" => &[Weight::Medium],
+        "semibold" => &[Weight::Semibold, Weight::Bold, Weight::Medium],
+        "bold" => &[Weight::Bold, Weight::Semibold, Weight::Medium],
+        _ => &[],
+    };
+    Some(face(family, weights).unwrap_or(Font::with_name(family)))
 }
 
 fn start_location(arg: Option<&str>) -> (Location, Option<PathBuf>) {
@@ -128,8 +165,8 @@ fn main() -> iced::Result {
             unsafe { std::env::set_var("ICED_BACKEND", backend) };
         }
     }
-    if let Some(family) = font_family(&config.font.family) {
-        let _ = FONT.set(Font::with_name(Box::leak(family.into_boxed_str())));
+    if let Some(font) = configured_font(&config.font) {
+        let _ = FONT.set(font);
     }
 
     let (location, select) = start_location(arg.as_deref());

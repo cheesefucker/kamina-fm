@@ -13,8 +13,8 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    pub fn grid(view: Size, icon: f32, line: f32, count: usize) -> Self {
-        let want = (icon + 46.0).max(112.0);
+    pub fn grid(view: Size, icon: f32, label: f32, line: f32, count: usize) -> Self {
+        let want = (icon + 46.0).max(label);
         let space = (view.width - 2.0 * PAD).max(want);
         let cols = (space / want).floor().max(1.0) as usize;
         let cell = Size::new(space / cols as f32, icon + 2.0 * line + 30.0);
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn hit_testing_matches_layout() {
         for geo in [
-            Geometry::grid(Size::new(870.0, 600.0), 72.0, 18.0, 1003),
+            Geometry::grid(Size::new(870.0, 600.0), 72.0, 112.0, 18.0, 1003),
             Geometry::list(Size::new(870.0, 600.0), 36.0, 1003),
         ] {
             for index in [0, 1, 7, 500, 1002] {
@@ -124,7 +124,7 @@ mod tests {
             assert_eq!(geo.within(Rectangle::new(Point::ORIGIN, Size::new(900.0, geo.height()))).len(), 1003);
             assert!(geo.visible(geo.max_scroll()).contains(&1002));
         }
-        let empty = Geometry::grid(Size::new(10.0, 10.0), 72.0, 18.0, 0);
+        let empty = Geometry::grid(Size::new(10.0, 10.0), 72.0, 112.0, 18.0, 0);
         assert_eq!(empty.visible(0.0), 0..0);
         assert_eq!(empty.at(Point::new(20.0, 20.0)), None);
     }

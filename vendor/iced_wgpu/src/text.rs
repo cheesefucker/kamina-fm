@@ -620,8 +620,9 @@ fn prepare(
 
             Some(cryoglyph::TextArea {
                 buffer,
-                left: position.x,
-                top: position.y,
+                // Kamina: start text on whole pixels, so stems stay sharp.
+                left: position.x.round(),
+                top: position.y.round(),
                 scale: transformation.scale_factor()
                     * layer_transformation.scale_factor(),
                 bounds: cryoglyph::TextBounds {

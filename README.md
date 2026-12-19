@@ -4,6 +4,8 @@ A light, fast and themeable file manager for Linux, written in Rust with
 [iced](https://iced.rs). It looks like Nautilus but does not need GTK or Qt.
 
 - Grid and list views, tabs, thumbnails, drag and drop inside the window, undo
+- Packs and unpacks archives: ZIP, 7z and tar with gzip, xz, zstd or bzip2, also with passwords
+- Two-finger swipes go back and forward; short animations that can be turned off
 - 37 bundled themes: Adwaita, Catppuccin, Rosé Pine, Gruvbox, Nord, Dracula, Tokyo Night,
   Everforest, Kanagawa, Solarized and more
 - Your own themes in small TOML files, with inheritance
@@ -22,6 +24,7 @@ This builds the program and copies it to `~/.local`. Set `PREFIX` to install els
 
 `xdg-open` opens files, `lsblk` and `udisksctl` list and mount drives. Any installed
 freedesktop thumbnailer (for example `ffmpegthumbnailer` for videos) is picked up.
+RAR, ISO and other rare archives are unpacked with `bsdtar` (package `libarchive`).
 
 ## Getting around
 
@@ -33,6 +36,8 @@ freedesktop thumbnailer (for example `ffmpegthumbnailer` for videos) is picked u
 | `Backspace`, `Alt+Left` / `Alt+Up` | Back / parent folder |
 | `Ctrl+T`, `Ctrl+W` | New tab, close tab |
 | `Ctrl+1`, `Ctrl+2`, `Ctrl+Scroll` | Grid, list, zoom |
+| Two fingers right / left | Back (or parent folder) / forward |
+| `Ctrl+Shift+E`, `Ctrl+Shift+A` | Extract here, compress |
 | `Ctrl+Z` | Undo |
 | `Ctrl+,`, `F1` | Preferences, all shortcuts |
 
@@ -46,10 +51,16 @@ explained. Changes apply when you save the file.
 
 ```toml
 theme = "rose-pine"
+animations = true
 
 [window]
 opacity = 0.85
 sidebar_opacity = 0.7
+
+[font]
+family = "JetBrains Mono"
+weight = "medium"
+size = 16
 
 [keys]
 cursor-down = ["down", "j"]
@@ -87,4 +98,6 @@ Colors: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accen
 - Files cannot be dragged to or from other windows yet. Copy and paste works.
 - Sharing copied files with other programs needs a Wayland compositor with a data-control
   protocol (Hyprland, Sway, KDE). Copied files leave the clipboard when Kamina closes.
+- Password protected ZIP and 7z archives can be opened, but not created. Protected RAR
+  archives are not supported.
 - No network locations (SFTP, SMB) unless they are mounted as folders.

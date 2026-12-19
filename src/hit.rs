@@ -1,6 +1,10 @@
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use iced::time::{Duration, Instant};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
+
+/// A swipe without news for this long is over, for systems that do not report its end.
+pub const SWIPE_TIMEOUT: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pointer {
@@ -8,7 +12,46 @@ pub enum Pointer {
     Press { button: mouse::Button, at: Point, window: Point, double: bool },
     Release(Point),
     Leave,
-    Wheel(f32),
+    Wheel { y: f32, pixels: bool },
+    /// Two fingers moved sideways on a touchpad, with the distance since they touched it.
+    Swipe(f32),
+    SwipeEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Axis {
+    Vertical,
+    Horizontal,
+}
+
+/// Decides once per touchpad gesture whether it scrolls or swipes.
+#[derive(Default)]
+struct Gesture {
+    sum: Vector,
+    axis: Option<Axis>,
+    last: Option<Instant>,
+}
+
+impl Gesture {
+    fn feed(&mut self, x: f32, y: f32, now: Instant) -> Option<Pointer> {
+        let pause = if self.axis == Some(Axis::Horizontal) { SWIPE_TIMEOUT } else { Duration::from_millis(250) };
+        if self.last.is_some_and(|last| now.duration_since(last) > pause) {
+            *self = Self::default();
+        }
+        // Wayland reports lifted fingers as a movement by zero.
+        if x == 0.0 && y == 0.0 {
+            let swiped = self.axis == Some(Axis::Horizontal);
+            *self = Self::default();
+            return swiped.then_some(Pointer::SwipeEnd);
+        }
+        self.last = Some(now);
+        self.sum = self.sum + Vector::new(x, y);
+        if self.axis.is_none() && self.sum.x.hypot(self.sum.y) > 8.0 {
+            let sideways = self.sum.x.abs() > self.sum.y.abs() * 1.5;
+            self.axis = Some(if sideways { Axis::Horizontal } else { Axis::Vertical });
+        }
+        (self.axis == Some(Axis::Horizontal)).then_some(Pointer::Swipe(self.sum.x))
+    }
 }
 
 /// Reports pointer events over its content, relative to its top left corner.
@@ -24,6 +67,7 @@ struct State {
     held: bool,
     over: bool,
     click: Option<mouse::Click>,
+    gesture: Gesture,
 }
 
 pub fn hit<'a, Message: 'a>(
@@ -87,8 +131,18 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hit<'_, Message> 
         if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             && cursor.is_over(layout.bounds())
         {
-            let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) = delta;
-            if let Some(message) = (self.on_event)(Pointer::Wheel(*y)) {
+            let (y, pixels) = match delta {
+                mouse::ScrollDelta::Lines { y, .. } => (*y, false),
+                mouse::ScrollDelta::Pixels { y, .. } => (*y, true),
+            };
+            let mut message = (self.on_event)(Pointer::Wheel { y, pixels });
+            if let mouse::ScrollDelta::Pixels { x, y } = delta
+                && message.is_none()
+            {
+                let state: &mut State = tree.state.downcast_mut();
+                message = state.gesture.feed(*x, *y, Instant::now()).and_then(&self.on_event);
+            }
+            if let Some(message) = message {
                 shell.publish(message);
                 shell.capture_event();
                 return;
@@ -218,5 +272,24 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hit<'_, Message> 
             viewport,
             translation,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gestures_keep_their_axis() {
+        let now = Instant::now();
+        let mut gesture = Gesture::default();
+        assert_eq!(gesture.feed(5.0, 1.0, now), None);
+        assert_eq!(gesture.feed(6.0, 1.0, now), Some(Pointer::Swipe(11.0)));
+        assert_eq!(gesture.feed(0.0, 30.0, now), Some(Pointer::Swipe(11.0)));
+        assert_eq!(gesture.feed(0.0, 0.0, now), Some(Pointer::SwipeEnd));
+        assert_eq!(gesture.feed(1.0, 12.0, now), None);
+        assert_eq!(gesture.feed(90.0, 0.0, now), None);
+        assert_eq!(gesture.feed(0.0, 0.0, now), None);
+        assert_eq!(gesture.feed(-20.0, 0.0, now), Some(Pointer::Swipe(-20.0)));
     }
 }

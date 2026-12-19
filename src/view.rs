@@ -1,10 +1,15 @@
-use crate::app::{self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, HEADER, LIST_HEAD, Menu, MenuItem, Message, PATH_INPUT, SEARCH_INPUT, Spot, TABS};
+use crate::app::{
+    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, HEADER, LIST_HEAD, Menu, MenuItem, Message, PATH_INPUT,
+    SEARCH_INPUT, Spot, TABS, Toast,
+};
+use crate::archive::Format;
 use crate::config::{Mode, Sort};
 use crate::entry::{Entry, Location, human_size, human_time};
 use crate::geometry::{Geometry, PAD};
 use crate::hit::{Pointer, hit};
 use crate::icons::{Icon, symbol};
 use crate::keys::{ACTIONS, Action, Target};
+use crate::motion::{Motion, motion};
 use crate::ops::Answer;
 use crate::places;
 use crate::theme::{Palette, alpha, mix};
@@ -106,26 +111,29 @@ fn two_lines(name: &str, width: f32, size: f32) -> String {
     format!("{}\n{}", first.trim_end(), shorten(rest, width, size))
 }
 
-/// The text engine does not synthesize weights or find them in variable fonts,
-/// so this picks a bold face that really exists, or stays with the normal one.
 fn bold() -> iced::Font {
     use iced::font::{Family, Weight};
     static BOLD: std::sync::OnceLock<iced::Font> = std::sync::OnceLock::new();
     *BOLD.get_or_init(|| {
         let base = crate::font();
         let Family::Name(family) = base.family else { return base };
-        let mut system = iced::advanced::graphics::text::font_system().write().expect("font system");
-        let faces: Vec<_> = system.raw().db().faces().collect();
-        let names: &[&'static str] = if family == "Adwaita Sans" { &[family, "Inter"] } else { &[family] };
-        for name in names {
-            for (number, weight) in [(600, Weight::Semibold), (700, Weight::Bold), (500, Weight::Medium)] {
-                if faces.iter().any(|f| f.weight.0 == number && f.families.iter().any(|(n, _)| n == name)) {
-                    return iced::Font { family: Family::Name(name), weight, ..base };
-                }
-            }
-        }
-        base
+        let weights = match base.weight {
+            Weight::Normal => &[Weight::Semibold, Weight::Bold, Weight::Medium][..],
+            _ => &[Weight::Bold][..],
+        };
+        crate::face(family, weights)
+            .or_else(|| crate::face("Inter", weights).filter(|_| family == "Adwaita Sans"))
+            .unwrap_or(base)
     })
+}
+
+/// How much wider the font runs than a typical interface font at 14 px.
+fn stretch(size: f32) -> f32 {
+    (text_width("nnnnnnnnnn", size) / 80.0).clamp(1.0, 2.0)
+}
+
+pub fn label_width(size: f32) -> f32 {
+    text_width("nnnnnnnnnnn", size) + 26.0
 }
 
 fn sym<'a>(name: &'static str, size: f32, color: Color) -> El<'a> {
@@ -243,22 +251,51 @@ pub fn view(app: &App) -> El<'_> {
     if app.tab().mode == Mode::List {
         main = main.push(list_head(app));
     }
-    main = main.push(stack![pane(app), status(app)].width(Length::Fill).height(Length::Fill));
+    main = main.push(stack![swipe_hint(app), pane(app), status(app)].width(Length::Fill).height(Length::Fill));
     let background = alpha(p.background, app.config.window.opacity);
     let content = container(main).width(Length::Fill).height(Length::Fill).style(tinted(background, 0.0));
     let base: El<'_> =
-        if app.sidebar_visible() { row![sidebar(app), content].into() } else { row![space(), content].into() };
+        if app.sidebar_width() > 0.0 { row![sidebar(app), content].into() } else { row![space(), content].into() };
 
     let none = || -> El<'_> { space().into() };
     stack![
         base,
         ghost(app).unwrap_or_else(none),
         suggestions(app).unwrap_or_else(none),
-        toast(app).unwrap_or_else(none),
-        app.menu.as_ref().map_or_else(none, |m| menu(app, m)),
-        app.dialog.as_ref().map_or_else(none, |d| dialog(app, d)),
+        popup(&app.toast, app.old_toast.get()).map_or_else(none, |(t, leaving)| toast(app, t, leaving)),
+        popup(&app.menu, app.old_menu.get()).map_or_else(none, |(m, leaving)| menu(app, m, leaving)),
+        popup(&app.dialog, app.old_dialog.get()).map_or_else(none, |(d, leaving)| dialog(app, d, leaving)),
     ]
     .into()
+}
+
+/// What to show of a popup, and whether it is on its way out.
+fn popup<'a, T>(open: &'a Option<T>, old: Option<&'a T>) -> Option<(&'a T, bool)> {
+    open.as_ref().map(|p| (p, false)).or(old.map(|p| (p, true)))
+}
+
+fn appear<'a>(app: &App, content: impl Into<El<'a>>, key: u64, x: f32, y: f32) -> Motion<'a, Message> {
+    motion(content, app.config.animations, key, Vector::new(x, y))
+}
+
+/// The arrow that shows up beside the files while two fingers pull them aside.
+fn swipe_hint(app: &App) -> El<'_> {
+    const SIZE: f32 = 40.0;
+    let p = &app.palette;
+    let (shift, ready) = app.swipe_shift();
+    let mut layer = container(space()).width(Length::Fill).height(Length::Fill);
+    if shift.abs() > 40.0 {
+        let (bg, fg) = if ready { (p.accent, p.on_accent) } else { (p.pressed(), p.text) };
+        let arrow = sym(if shift > 0.0 { "back" } else { "forward" }, 20.0, fg);
+        let inset = ((shift.abs() - SIZE) / 2.0).min(28.0);
+        layer = container(container(arrow).center(SIZE).style(tinted(bg, SIZE / 2.0)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0.0, inset])
+            .align_x(if shift > 0.0 { Alignment::Start } else { Alignment::End })
+            .align_y(Alignment::Center);
+    }
+    layer.into()
 }
 
 fn header(app: &App) -> El<'_> {
@@ -365,7 +402,8 @@ fn path_bar(app: &App) -> El<'_> {
         }
         at = current.parent();
     }
-    let mut room = app.size.width - app.sidebar_width() - 250.0;
+    let buttons = if app.sidebar_visible() { 250.0 } else { 330.0 };
+    let mut room = app.size.width - app.sidebar_width() - buttons;
     let mut shown = Vec::new();
     for (index, (name, path)) in crumbs.into_iter().enumerate() {
         let name = shorten(&name, if index == 0 { 280.0 } else { 160.0 }, size);
@@ -475,11 +513,12 @@ struct Columns {
 
 fn columns(app: &App) -> Columns {
     let width = app.pane_size().width;
-    let unit = app.config.font.size / 14.0;
+    let size = app.config.font.size - 1.0;
+    let fit = |sample: &str| text_width(sample, size) + 24.0;
     Columns {
-        size: if width > 420.0 { 90.0 * unit } else { 0.0 },
-        kind: if width > 720.0 { 110.0 * unit } else { 0.0 },
-        modified: if width > 560.0 { 140.0 * unit } else { 0.0 },
+        size: if width > 420.0 { fit("999.9 bytes") } else { 0.0 },
+        kind: if width > 720.0 { fit("Document") } else { 0.0 },
+        modified: if width > 560.0 { fit("Yesterday 00:00") } else { 0.0 },
     }
 }
 
@@ -533,6 +572,10 @@ fn pane(app: &App) -> El<'_> {
     let (scroll, hovered, ctrl) = (tab.scroll, app.hovered, app.mods.control());
     let active = !matches!(app.drag, Drag::None);
     let blocked = app.over.is_some() && active;
+    let (scene, side) = app.scene;
+    let content = appear(app, content, scene, side * 36.0, if side == 0.0 { 8.0 } else { 0.0 })
+        .shift(app.swipe_shift().0)
+        .clip();
     hit(content, move |pointer| match pointer {
         Pointer::Move(_) if active => Some(Message::Pane(pointer)),
         Pointer::Move(at) => {
@@ -540,7 +583,7 @@ fn pane(app: &App) -> El<'_> {
             (under != hovered).then_some(Message::Hover(under))
         }
         Pointer::Leave if hovered.is_none() && !blocked => None,
-        Pointer::Wheel(_) if !ctrl => None,
+        Pointer::Wheel { .. } if !ctrl => None,
         _ => Some(Message::Pane(pointer)),
     })
 }
@@ -660,7 +703,7 @@ fn item_style(app: &App, index: usize) -> impl Fn(&iced::Theme) -> container::St
 
 fn cell(app: &App, geo: Geometry, index: usize) -> El<'_> {
     let entry = &app.tab().shown[index];
-    let size = app.config.font.size - 0.5;
+    let size = app.config.font.size;
     let label = two_lines(&entry.name, geo.cell.width - 20.0, size);
     let color = if entry.hidden() { app.palette.muted } else { app.palette.text };
     let content = column![
@@ -728,7 +771,7 @@ fn place<'a>(
     };
     let target = app.over.as_ref() == Some(&spot) && matches!(app.drag, Drag::Items { .. });
     let color = if unmounted { p.muted } else { p.text };
-    let room = app.sidebar_width() - if device.is_some() { 92.0 } else { 66.0 };
+    let room = app.config.sidebar.width - if device.is_some() { 92.0 } else { 66.0 };
     let mut content = row![
         sym(icon, 17.0, color),
         text(shorten(name, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None)
@@ -813,9 +856,14 @@ fn sidebar(app: &App) -> El<'_> {
         .direction(thin())
         .height(Length::Fill)
         .style(scroll_style(p));
-    container(column![container(head).height(HEADER).padding([0, 8]).align_y(Alignment::Center), body])
+    let full = app.config.sidebar.width;
+    let content = container(column![container(head).height(HEADER).padding([0, 8]).align_y(Alignment::Center), body])
+        .width(full)
+        .height(Length::Fill);
+    container(pin(content).x(app.sidebar_width() - full))
         .width(app.sidebar_width())
         .height(Length::Fill)
+        .clip(true)
         .style(tinted(background, 0.0))
         .into()
 }
@@ -845,10 +893,10 @@ fn status(app: &App) -> El<'_> {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        cards = cards.push(container(content).padding([10, 12]).style(card(p)));
+        cards = cards.push(appear(app, container(content).padding([10, 12]).style(card(p)), op.id, 0.0, 10.0));
     }
     if let Some(label) = summary(app) {
-        cards = cards.push(container(text(label).size(size)).padding([6, 12]).style(card(p)));
+        cards = cards.push(appear(app, container(text(label).size(size)).padding([6, 12]).style(card(p)), 0, 0.0, 8.0));
     }
     container(cards)
         .width(Length::Fill)
@@ -917,11 +965,10 @@ fn suggestions(app: &App) -> Option<El<'_>> {
     let x = app.sidebar_width() + 88.0;
     let width = (app.size.width - x - 110.0).clamp(160.0, 520.0);
     let body = container(list).padding(5).width(width).style(card(p));
-    Some(pin(opaque(body)).x(x).y(HEADER - 4.0).into())
+    Some(appear(app, pin(opaque(body)).x(x).y(HEADER - 4.0), 0, 0.0, -8.0).into())
 }
 
-fn toast(app: &App) -> Option<El<'_>> {
-    let toast = app.toast.as_ref()?;
+fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
     let p = &app.palette;
     let size = app.config.font.size;
     let mut content = row![].spacing(12).align_y(Alignment::Center);
@@ -943,23 +990,28 @@ fn toast(app: &App) -> Option<El<'_>> {
             .on_press(Message::CloseToast),
     );
     let body = container(content).padding(Padding { top: 8.0, right: 9.0, bottom: 8.0, left: 16.0 }).style(card(p));
-    Some(
-        container(opaque(body))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding(Padding { bottom: 22.0, left: app.sidebar_width(), ..Padding::ZERO })
-            .align_x(Alignment::Center)
-            .align_y(Alignment::End)
-            .into(),
-    )
+    let layer = container(opaque(body))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding { bottom: 22.0, left: app.sidebar_width(), ..Padding::ZERO })
+        .align_x(Alignment::Center)
+        .align_y(Alignment::End);
+    appear(app, layer, toast.id, 0.0, 18.0).leaving(leaving).into()
 }
 
-fn menu<'a>(app: &'a App, menu: &'a Menu) -> El<'a> {
-    const WIDTH: f32 = 262.0;
+fn menu<'a>(app: &'a App, menu: &'a Menu, leaving: bool) -> El<'a> {
     let p = &app.palette;
     let size = app.config.font.size;
     let row_height = (app.line() * 1.65).round();
     let has_checks = menu.items.iter().any(|i| matches!(i, MenuItem::Entry { checked: Some(_), .. }));
+    let widest = menu.items.iter().fold(0.0_f32, |width, item| match item {
+        MenuItem::Entry { label, hint, .. } => {
+            let hint = hint.as_ref().map_or(0.0, |h| text_width(h, size - 2.0) + 22.0);
+            width.max(text_width(label, size) + hint)
+        }
+        MenuItem::Separator => width,
+    });
+    let menu_width = (widest + if has_checks { 62.0 } else { 38.0 }).clamp(200.0, (app.size.width - 12.0).max(200.0));
     let mut height = 12.0;
     let mut list = column![];
     for item in &menu.items {
@@ -995,19 +1047,20 @@ fn menu<'a>(app: &'a App, menu: &'a Menu) -> El<'a> {
             }
         }
     }
-    let x = menu.at.x.min(app.size.width - WIDTH - 6.0).max(4.0);
+    let x = menu.at.x.min(app.size.width - menu_width - 6.0).max(4.0);
     let max = app.size.height - 12.0;
     let y = if menu.at.y + height > app.size.height - 6.0 { app.size.height - height - 6.0 } else { menu.at.y };
     let body: El<'_> =
         if height > max { scrollable(list).direction(thin()).style(scroll_style(p)).into() } else { list.into() };
-    let body = container(body).padding(6).width(WIDTH).max_height(max).style(card(p));
+    let body = container(body).padding(6).width(menu_width).max_height(max).style(card(p));
     let backdrop = hit(space().width(Length::Fill).height(Length::Fill), |pointer| {
         matches!(pointer, Pointer::Press { .. }).then_some(Message::CloseMenu)
     });
-    stack![opaque(backdrop), pin(opaque(body)).x(x).y(y.max(4.0))].into()
+    let body = appear(app, pin(opaque(body)).x(x).y(y.max(4.0)), 0, 0.0, -8.0).leaving(leaving);
+    stack![appear(app, opaque(backdrop), 0, 0.0, 0.0).leaving(leaving), body].into()
 }
 
-fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
+fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
     let p = &app.palette;
     let size = app.config.font.size;
     let title = |label: String| text(label).size(size + 4.0).font(bold());
@@ -1036,17 +1089,32 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
             .style(input(p, true))
     };
     let naming = |heading: &'a str, value: &'a str, confirm: &'a str| {
-        let problem = app.name_problem(value);
-        column![
-            title(heading.into()),
-            field("Name", value),
-            text(problem.unwrap_or(" ")).size(size - 1.0).color(p.danger),
+        // A name that was just used is taken, which is no news in a dialog that fades out.
+        let problem = if leaving { None } else { app.name_problem(value) };
+        let mut formats = row![].spacing(6);
+        if let Dialog::Compress { format, .. } = dialog {
+            for each in Format::ALL {
+                let on = each == *format;
+                let chip = button(text(each.ext()).size(size - 1.0)).padding([6, 11]).on_press(Message::Format(each));
+                formats = formats.push(if on {
+                    chip.style(filled(p.accent, p.on_accent))
+                } else {
+                    chip.style(flat(p, true, 9.0))
+                });
+            }
+        }
+        let mut body = column![title(heading.into()), field("Name", value)];
+        if matches!(dialog, Dialog::Compress { .. }) {
+            body = body.push(formats);
+        }
+        body.push(text(problem.unwrap_or(" ")).size(size - 1.0).color(p.danger))
+        .push(
             row![
                 plain("Cancel", Message::CloseDialog),
                 strong(confirm, p.accent, p.on_accent, problem.is_none().then_some(Message::DialogSubmit))
             ]
-            .spacing(10)
-        ]
+            .spacing(10),
+        )
         .spacing(12)
         .align_x(Alignment::Center)
     };
@@ -1054,6 +1122,36 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
         Dialog::Rename { text, .. } => (400.0, naming("Rename", text, "Rename").into()),
         Dialog::Create { folder, text } => {
             (400.0, naming(if *folder { "New Folder" } else { "New File" }, text, "Create").into())
+        }
+        Dialog::Compress { text, .. } => (430.0, naming("Compress", text, "Compress").into()),
+        Dialog::ExtractTo { text: value, .. } => {
+            let buttons = row![
+                plain("Cancel", Message::CloseDialog),
+                strong("Extract", p.accent, p.on_accent, Some(Message::DialogSubmit))
+            ];
+            let body = column![
+                title("Extract To".into()),
+                field("Folder", value),
+                quiet("A folder that does not exist is created."),
+                buttons.spacing(10)
+            ];
+            (430.0, body.spacing(12).align_x(Alignment::Center).into())
+        }
+        Dialog::Password { name, wrong, text: value, .. } => {
+            let note = if *wrong { "Wrong password, try again" } else { "This archive is protected" };
+            let ready = (!value.is_empty()).then_some(Message::DialogSubmit);
+            let buttons = row![
+                plain("Cancel", Message::CloseDialog),
+                strong("Extract", p.accent, p.on_accent, ready)
+            ];
+            let body = column![
+                title("Password Required".into()),
+                text(shorten(name, 360.0, size)).size(size),
+                field("Password", value).secure(true),
+                text(note).size(size - 1.0).color(if *wrong { p.danger } else { p.muted }),
+                buttons.spacing(10)
+            ];
+            (410.0, body.spacing(12).align_x(Alignment::Center).into())
         }
         Dialog::Delete(entries) => {
             let heading = match entries.as_slice() {
@@ -1124,7 +1222,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
         Dialog::Preferences => (620.0, preferences(app)),
         Dialog::Shortcuts => (560.0, shortcuts(app)),
     };
-    let width = width.min(app.size.width - 24.0);
+    let width = (width * stretch(size)).min(app.size.width - 24.0);
     let body = container(body).width(width).max_height(app.size.height - 24.0).padding(22).style(card(p));
     let backdrop = hit(
         container(space()).width(Length::Fill).height(Length::Fill).style(tinted(alpha(Color::BLACK, 0.35), 0.0)),
@@ -1132,7 +1230,11 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> El<'a> {
     );
     let backdrop =
         if matches!(dialog, Dialog::Conflict { .. }) { hit(backdrop, |_| None) } else { backdrop };
-    stack![opaque(backdrop), center(opaque(body))].into()
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    std::mem::discriminant(dialog).hash(&mut hasher);
+    let body = appear(app, center(opaque(body)), hasher.finish(), 0.0, 16.0).leaving(leaving);
+    stack![appear(app, opaque(backdrop), 0, 0.0, 0.0).leaving(leaving), body].into()
 }
 
 fn confirm<'a>(
@@ -1153,7 +1255,7 @@ fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u
     let size = app.config.font.size;
     let line = |label: &'a str, value: String| {
         row![
-            text(label).size(size).color(p.muted).width(100),
+            text(label).size(size).color(p.muted).width(100.0 * stretch(size)),
             text(value).size(size).width(Length::Fill).wrapping(text::Wrapping::WordOrGlyph)
         ]
         .spacing(10)
@@ -1235,7 +1337,7 @@ fn preferences(app: &App) -> El<'_> {
     let opacity = |label: &'static str, now: f32, change: fn(f32) -> Message| {
         let (accent, rail) = (p.accent, p.pressed());
         row![
-            text(label).size(size).width(150),
+            text(label).size(size).width(150.0 * stretch(size)),
             slider(0.0..=1.0, now, change).step(0.01_f32).on_release(Message::SaveOpacity).style(move |_, _| slider::Style {
                 rail: slider::Rail {
                     backgrounds: (accent.into(), rail.into()),
@@ -1261,7 +1363,7 @@ fn preferences(app: &App) -> El<'_> {
     };
     let mode = app.config.view.mode;
     let view = row![
-        text("Open folders as").size(size).width(150),
+        text("Open folders as").size(size).width(150.0 * stretch(size)),
         chip("Grid".into(), mode == Mode::Grid, Message::Set("view", "mode", "grid".into())),
         chip("List".into(), mode == Mode::List, Message::Set("view", "mode", "list".into())),
     ]
@@ -1307,8 +1409,9 @@ fn preferences(app: &App) -> El<'_> {
 fn swatch<'a>(app: &App, theme: &'a Palette) -> El<'a> {
     let p = &app.palette;
     let on = app.config.theme == theme.id;
+    let size = app.config.font.size;
     let dot = |color: Color| container(space()).width(12).height(12).style(tinted(color, 6.0));
-    let name = text(shorten(&theme.name, 108.0, 12.0)).size(12).color(theme.text).wrapping(text::Wrapping::None);
+    let name = text(shorten(&theme.name, 108.0 * stretch(size), 12.0)).size(12).color(theme.text).wrapping(text::Wrapping::None);
     let content =
         column![name, row![dot(theme.accent), dot(theme.folder), dot(theme.danger), dot(theme.muted)].spacing(5)].spacing(8);
     let (bg, line) = (theme.background, if on { p.accent } else { p.border() });

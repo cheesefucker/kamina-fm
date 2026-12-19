@@ -11,6 +11,8 @@ icon_theme = "kamina"
 # "auto", or a command such as "kitty" or "foot --working-directory={dir}"
 terminal = "auto"
 
+animations = true
+
 [window]
 width = 1100
 height = 720
@@ -23,12 +25,14 @@ decorations = "auto"
 renderer = "auto"
 
 [font]
-# Empty means Adwaita Sans, or the system sans-serif font. Family needs a restart.
+# Empty means Adwaita Sans, or the system sans-serif font. Family and weight need a restart.
 family = ""
+# "normal", "medium", "semibold" or "bold"; thicker text is easier to read on dark themes
+weight = "normal"
 size = 14
 
 [view]
-# "grid" or "list"
+# "grid" or "list"; switching the view in the app saves it here
 mode = "grid"
 icon_size = 72
 show_hidden = false
@@ -66,5 +70,5 @@ width = 230
 # key = "ctrl+e"
 #
 # [[commands]]
-# name = "Compress to ZIP"
-# run = "cd {dir} && zip -r archive.zip {files}"
+# name = "Copy SHA-256"
+# run = "sha256sum {files} | wl-copy"

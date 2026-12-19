@@ -6,6 +6,7 @@ description = "A light, fast and themeable file manager"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "wayland", "x11", "crisp", "web-colors", "tokio", "svg", "image-without-codecs", "advanced"] }
+iced_wgpu = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 tokio = { version = "1", features = ["rt", "time", "sync"] }
 serde = { version = "1", features = ["derive"] }
@@ -18,12 +19,20 @@ wl-clipboard-rs = "0.9"
 md5 = "0.8"
 png = "0.18"
 libc = "0.2"
+zip = { version = "8", default-features = false, features = ["deflate", "aes-crypto"] }
+tar = "0.4.47"
+flate2 = "1.1.11"
+zstd = "0.14.5"
+bzip2 = "0.6.1"
+sevenz-rust2 = "0.28.0"
+lzma-rust2 = "0.26.1"
 
 [dev-dependencies]
 iced_test = "0.14"
 tempfile = "3"
 
-# Only change: the surface format keeps 8 bits of alpha, see compositor.rs.
+# Three changes, marked with "Kamina": drawing can be faded (layer.rs), the surface keeps 8 bits of alpha (compositor.rs)
+# and text starts on whole pixels (text.rs).
 [patch.crates-io]
 iced_wgpu = { path = "vendor/iced_wgpu" }
 

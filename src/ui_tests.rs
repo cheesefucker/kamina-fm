@@ -25,7 +25,7 @@ impl Ui {
         let temp = tempfile::tempdir().unwrap();
         let config_dir = temp.path().join("config");
         fs::create_dir_all(&config_dir).unwrap();
-        fs::write(config_dir.join("config.toml"), config).unwrap();
+        fs::write(config_dir.join("config.toml"), format!("animations = false\n{config}")).unwrap();
         let root = temp.path().join("Demo");
         for dir in ["Documents", "Music", "Projects", ".hidden"] {
             fs::create_dir_all(root.join(dir)).unwrap();
@@ -63,7 +63,7 @@ impl Ui {
     }
 
     fn events(&mut self, events: &[Event]) {
-        let settings = iced::Settings { default_font: iced::Font::with_name("Adwaita Sans"), ..Default::default() };
+        let settings = iced::Settings { default_font: test_font(), ..Default::default() };
         let mut simulator = Simulator::with_size(settings, self.app.size, view(&self.app));
         simulator.point_at(self.cursor);
         let _ = simulator.simulate(events.to_vec());
@@ -127,11 +127,18 @@ impl Ui {
 
     fn shot(&mut self, name: &str) {
         let Some(dir) = std::env::var_os("KAMINA_SHOTS") else { return };
-        let settings = iced::Settings { default_font: iced::Font::with_name("Adwaita Sans"), ..Default::default() };
+        let settings = iced::Settings { default_font: test_font(), ..Default::default() };
         let mut simulator = Simulator::with_size(settings, self.app.size, view(&self.app));
         simulator.point_at(self.cursor);
         let file = Path::new(&dir).join(name);
         assert!(simulator.snapshot(&self.app.theme()).unwrap().matches_image(file).unwrap());
+    }
+}
+
+fn test_font() -> iced::Font {
+    match crate::font() {
+        iced::Font::DEFAULT => iced::Font::with_name("Adwaita Sans"),
+        font => font,
     }
 }
 
@@ -362,7 +369,8 @@ fn gallery() {
     if std::env::var_os("KAMINA_SHOTS").is_none() {
         return;
     }
-    let mut ui = Ui::new("");
+    let size = std::env::var("KAMINA_FONT").map_or("", |_| "[font]\nsize = 16\n");
+    let mut ui = Ui::new(size);
     let picture = ui.root.join("photo.png");
     image::RgbImage::from_fn(640, 400, |x, y| image::Rgb([(x / 3) as u8, (y / 2) as u8, 160])).save(&picture).unwrap();
     ui.load();
@@ -376,6 +384,14 @@ fn gallery() {
         ui.send(Message::SetTheme(theme.into()));
         ui.shot(&format!("grid-{theme}"));
     }
+    ui.click(at, Button::Right);
+    ui.shot("big-menu");
+    ui.send(Message::CloseMenu);
+    ui.send(Message::Act(Action::ViewList));
+    ui.shot("big-list");
+    ui.send(Message::Act(Action::Properties));
+    ui.shot("big-properties");
+    ui.send(Message::CloseDialog);
     ui.send(Message::SetTheme("gruvbox-dark".into()));
     ui.send(Message::Act(Action::Preferences));
     ui.shot("preferences");
@@ -384,4 +400,105 @@ fn gallery() {
     ui.named(Named::Escape);
     ui.send(Message::Resized(Size::new(480.0, 600.0)));
     ui.shot("narrow");
+}
+
+fn fingers(steps: &[(f32, f32)]) -> Vec<Event> {
+    steps
+        .iter()
+        .map(|&(x, y)| Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Pixels { x, y } }))
+        .collect()
+}
+
+#[test]
+fn two_fingers_go_back_and_forward() {
+    let mut ui = Ui::new("");
+    let music = ui.root.join("Music");
+    ui.send(Message::Go(Location::Dir(music)));
+    let middle = Point::new(700.0, 400.0);
+    ui.move_to(middle);
+    ui.events(&fingers(&[(30.0, 2.0), (30.0, 0.0)]));
+    assert!(ui.app.swipe_shift().0 > 40.0 && !ui.app.swipe_shift().1);
+    ui.shot("swipe");
+    ui.events(&fingers(&[(30.0, 2.0), (0.0, 0.0)]));
+    assert_eq!(ui.app.title(), "Music");
+    assert_eq!(ui.app.swipe_shift().0, 0.0);
+    ui.events(&fingers(&[(60.0, 2.0), (60.0, 0.0), (0.0, 0.0)]));
+    assert_eq!(ui.app.title(), "Demo");
+    assert_eq!(ui.app.swipe_shift().0, 0.0);
+    ui.events(&fingers(&[(-60.0, 2.0), (-60.0, 0.0), (0.0, 0.0)]));
+    assert_eq!(ui.app.title(), "Music");
+    ui.events(&fingers(&[(-120.0, 0.0), (0.0, 0.0)]));
+    assert_eq!(ui.app.title(), "Music");
+    ui.events(&fingers(&[(2.0, 30.0), (200.0, 0.0), (0.0, 0.0)]));
+    assert_eq!(ui.app.title(), "Music");
+}
+
+#[test]
+fn view_mode_is_remembered() {
+    let mut ui = Ui::new("# mine\n[view]\nicon_size = 64\n");
+    ui.send(Message::Act(Action::ViewList));
+    let file = ui.app.config_dir.join("config.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("# mine") && text.contains("mode = \"list\""), "{text}");
+    ui.send(Message::ConfigChanged);
+    ui.send(Message::Act(Action::NewTab));
+    assert!(ui.app.tabs.iter().all(|t| t.mode == Mode::List));
+    ui.send(Message::Act(Action::ViewGrid));
+    assert!(fs::read_to_string(&file).unwrap().contains("mode = \"grid\""));
+}
+
+#[test]
+fn archive_dialogs() {
+    let mut ui = Ui::new("");
+    let notes = ui.item("notes.txt");
+    ui.click(notes, Button::Left);
+    ui.send(Message::Act(Action::Compress));
+    ui.send(Message::Format(crate::archive::Format::TarZst));
+    ui.shot("compress");
+    ui.send(Message::DialogSubmit);
+    let packed = ui.root.join("notes.tar.zst");
+    wait(|| packed.exists());
+    ui.load();
+    let at = ui.item("notes.tar.zst");
+    ui.click(at, Button::Right);
+    ui.shot("archive-menu");
+    ui.send(Message::Act(Action::ExtractTo));
+    ui.send(Message::DialogText("out/new".into()));
+    ui.shot("extract-to");
+    ui.send(Message::DialogSubmit);
+    let out = ui.root.join("out/new/notes.txt");
+    wait(|| out.exists());
+    let (reply, answer) = std::sync::mpsc::channel();
+    ui.send(Message::Op(crate::ops::Event::Password { name: "secret.zip".into(), wrong: true, reply: reply.clone() }));
+    ui.send(Message::DialogText("key".into()));
+    ui.shot("password");
+    ui.send(Message::DialogSubmit);
+    assert_eq!(answer.recv().unwrap().as_deref(), Some("key"));
+    ui.send(Message::Op(crate::ops::Event::Password { name: "secret.zip".into(), wrong: false, reply }));
+    ui.named(Named::Escape);
+    assert_eq!(answer.recv().unwrap(), None);
+    assert!(ui.app.dialog.is_none());
+}
+
+#[test]
+fn popups_leave_and_the_sidebar_slides() {
+    let mut ui = Ui::new("");
+    ui.app.config.animations = true;
+    ui.send(Message::MainMenu);
+    ui.send(Message::CloseMenu);
+    assert!(ui.app.menu.is_none() && ui.app.old_menu.get().is_some());
+    ui.click(Point::new(700.0, 600.0), Button::Left);
+    ui.send(Message::Act(Action::Preferences));
+    assert!(ui.app.old_dialog.get().is_none());
+    ui.named(Named::Escape);
+    assert!(ui.app.old_dialog.get().is_some());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ui.app.old_dialog.get().is_none() && ui.app.old_menu.get().is_none());
+    let full = ui.app.sidebar_width();
+    ui.send(Message::Act(Action::ToggleSidebar));
+    ui.send(Message::Frame(Instant::now() + Duration::from_millis(60)));
+    let part = ui.app.sidebar_width();
+    assert!(part > 0.0 && part < full, "{part}");
+    ui.send(Message::Frame(Instant::now() + Duration::from_secs(1)));
+    assert_eq!(ui.app.sidebar_width(), 0.0);
 }
