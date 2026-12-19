@@ -769,6 +769,37 @@ fn tabs_come_back() {
 }
 
 #[test]
+fn tab_steps_through_search_results() {
+    let mut ui = Ui::new("");
+    ui.named(Named::Tab);
+    assert!(ui.selected().is_empty(), "nothing happens without a search");
+    ui.send(Message::SearchEdit("m".into()));
+    let count = ui.app.tab().shown.len();
+    assert!(count > 2);
+    for index in (0..count).chain([0]) {
+        ui.named(Named::Tab);
+        assert_eq!(ui.app.tab().cursor, Some(index));
+        assert_eq!(ui.selected(), [ui.app.tab().shown[index].name.clone()]);
+    }
+    ui.press(Key::Named(Named::Tab), Code::Tab, Modifiers::SHIFT);
+    assert_eq!(ui.app.tab().cursor, Some(count - 1));
+    assert_eq!(ui.app.tab().search.as_deref(), Some("m"));
+    ui.send(Message::SearchEdit("mus".into()));
+    assert!(ui.selected().is_empty(), "a new query starts over");
+    ui.named(Named::Tab);
+    assert_eq!(ui.app.tab().cursor, Some(0));
+    ui.send(Message::SearchEdit("no such file".into()));
+    ui.named(Named::Tab);
+    assert!(ui.selected().is_empty());
+    ui.send(Message::SearchEdit("Music".into()));
+    ui.named(Named::Tab);
+    ui.named(Named::Tab);
+    let picked = ui.selected();
+    ui.send(Message::Act(Action::Open));
+    assert_eq!(ui.app.title(), picked[0]);
+}
+
+#[test]
 fn filters_narrow_a_search() {
     use crate::entry::{Filter, Kind};
     let mut ui = Ui::new("");

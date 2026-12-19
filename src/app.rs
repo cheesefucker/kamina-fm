@@ -1458,6 +1458,22 @@ impl App {
         Task::batch([edit, focus])
     }
 
+    /// Selects the next or the previous found file, the search field keeps the keyboard.
+    fn step_result(&mut self, back: bool) -> Task<Message> {
+        let count = self.tab().shown.len();
+        if count == 0 {
+            return Task::none();
+        }
+        let next = match self.tab().cursor {
+            None if back => count - 1,
+            None => 0,
+            Some(at) if back => (at + count - 1) % count,
+            Some(at) => (at + 1) % count,
+        };
+        self.select_only(next);
+        self.reveal(next)
+    }
+
     fn close_search(&mut self) -> Task<Message> {
         if self.tab().search.is_none() {
             return Task::none();
@@ -1554,6 +1570,11 @@ impl App {
         if captured {
             return Task::none();
         }
+        let plain = !self.mods.control() && !self.mods.alt() && !self.mods.logo();
+        if named == Some(Named::Tab) && plain && self.tab().search.is_some() {
+            self.pending.clear();
+            return self.step_result(self.mods.shift());
+        }
         self.pending.push(combos.clone());
         loop {
             match self.keymap.find(&self.pending) {
@@ -1575,7 +1596,6 @@ impl App {
         {
             return self.act(action, true);
         }
-        let plain = !self.mods.control() && !self.mods.alt() && !self.mods.logo();
         match text {
             Some(text) if plain && !text.trim().is_empty() && !text.chars().any(char::is_control) => {
                 if text == "/" || text == "~" {

@@ -117,6 +117,7 @@ Desde entonces Kamina abre las carpetas, responde a «Mostrar en la carpeta» y 
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Escribir una ruta; `Tab` la completa |
 | cualquier letra | Buscar en esta carpeta |
+| `Tab` | Durante la búsqueda, selecciona el resultado siguiente; `Shift+Tab`, el anterior |
 | `Espacio` | Vista rápida; las flechas pasan de archivo |
 | `Ctrl+Shift+P` | Buscar cualquier comando |
 | `Ctrl+J` | Ir a una carpeta frecuente |
