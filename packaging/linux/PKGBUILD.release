@@ -10,6 +10,9 @@ depends=('gcc-libs' 'glibc' 'wayland' 'libxkbcommon' 'fontconfig' 'hicolor-icon-
 optdepends=('vulkan-driver: hardware accelerated drawing and transparency'
             'libarchive: RAR, ISO and other rare archives'
             'udisks2: mounting drives'
+            'gvfs: network folders'
+            'poppler: looking into PDF files'
+            'git: marks in repositories'
             'ffmpegthumbnailer: video thumbnails'
             'adwaita-fonts: the default font')
 options=('!strip' '!debug')
@@ -18,5 +21,7 @@ package() {
     cd "$startdir"
     install -Dm755 kamina "$pkgdir/usr/bin/kamina"
     install -Dm644 kamina.desktop "$pkgdir/usr/share/applications/kamina.desktop"
+    install -Dm644 kamina.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/kamina.portal"
+    install -Dm644 -t "$pkgdir/usr/share/dbus-1/services" ./*.service
     install -Dm644 kamina.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kamina.svg"
 }

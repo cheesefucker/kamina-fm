@@ -147,6 +147,78 @@ fn read_link_target(from: &mut (impl Read + ?Sized)) -> io::Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
+/// Formats that another program unpacks, which cannot be paused.
+pub fn external(name: &str) -> bool {
+    matches!(
+        extension(name),
+        Some(".tar.lz" | ".tar.lzma" | ".rar" | ".cab" | ".cpio" | ".deb" | ".rpm" | ".iso" | ".lha" | ".lzh")
+    )
+}
+
+/// Names and sizes inside an archive, up to `limit`, and whether there are more.
+pub fn contents(archive: &Path, limit: usize) -> Result<(Vec<(String, u64)>, bool), Error> {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let open = || File::open(archive).map(BufReader::new);
+    let tar = |source: Box<dyn Read>| -> Result<(Vec<(String, u64)>, bool), Error> {
+        let mut list = Vec::new();
+        for entry in tar::Archive::new(source).entries()? {
+            let entry = entry?;
+            if list.len() == limit {
+                return Ok((list, true));
+            }
+            list.push((entry.path()?.display().to_string(), entry.size()));
+        }
+        Ok((list, false))
+    };
+    match extension(&name).unwrap_or_default() {
+        ".zip" => {
+            let mut zip = zip::ZipArchive::new(open()?).map_err(other)?;
+            let mut list = Vec::new();
+            for index in 0..zip.len().min(limit) {
+                let entry = zip.by_index_raw(index).map_err(other)?;
+                list.push((zip_name(entry.name_raw(), entry.name()).replace('\\', "/"), entry.size()));
+            }
+            Ok((list, zip.len() > limit))
+        }
+        ".7z" => {
+            let archive = sevenz_rust2::Archive::open(archive).map_err(|e| match e {
+                sevenz_rust2::Error::PasswordRequired => Error::Password(false),
+                e => other(e),
+            })?;
+            let list = archive.files.iter().take(limit).map(|f| (f.name.clone(), f.size)).collect();
+            Ok((list, archive.files.len() > limit))
+        }
+        ".tar" => tar(Box::new(open()?)),
+        ".tar.gz" | ".tgz" => tar(Box::new(flate2::read::MultiGzDecoder::new(open()?))),
+        ".tar.xz" | ".txz" => tar(Box::new(lzma_rust2::XzReader::new(open()?, true))),
+        ".tar.zst" | ".tzst" => tar(Box::new(zstd::Decoder::with_buffer(open()?)?)),
+        ".tar.bz2" | ".tbz2" | ".tbz" => tar(Box::new(bzip2::read::MultiBzDecoder::new(open()?))),
+        ".gz" | ".xz" | ".zst" | ".bz2" => Ok((vec![(stem(&name).to_string(), 0)], false)),
+        _ => {
+            let mut child = Command::new("bsdtar")
+                .arg("-tf")
+                .arg(archive)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| other(crate::t!("this format needs bsdtar (package libarchive)")))?;
+            let pipe = child.stdout.take().map(BufReader::new);
+            let mut list: Vec<(String, u64)> = pipe
+                .into_iter()
+                .flat_map(|p| io::BufRead::split(p, b'\n').map_while(Result::ok))
+                .take(limit + 1)
+                .map(|line| (String::from_utf8_lossy(&line).to_string(), 0))
+                .collect();
+            let _ = child.kill();
+            let _ = child.wait();
+            let more = list.len() > limit;
+            list.truncate(limit);
+            Ok((list, more))
+        }
+    }
+}
+
 /// How many bytes `extract` will report.
 pub fn work(archive: &Path) -> u64 {
     let name = archive.to_string_lossy().to_lowercase();
@@ -339,7 +411,7 @@ fn with_bsdtar(archive: &Path, root: &Path, tick: &Tick) -> Result<(), Error> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => other("this format needs bsdtar (package libarchive)"),
+            io::ErrorKind::NotFound => other(crate::t!("this format needs bsdtar (package libarchive)")),
             _ => Error::Io(e),
         })?;
     let errors = child.stderr.take().map(|mut pipe| {
@@ -365,7 +437,7 @@ fn with_bsdtar(archive: &Path, root: &Path, tick: &Tick) -> Result<(), Error> {
     }
     let text = errors.and_then(|t| t.join().ok()).unwrap_or_default();
     if text.to_lowercase().contains("passphrase") || text.to_lowercase().contains("encrypt") {
-        return Err(other("password protected archives of this format are not supported"));
+        return Err(other(crate::t!("password protected archives of this format are not supported")));
     }
     Err(other(text.lines().next().unwrap_or("bsdtar failed").trim_start_matches("bsdtar: ")))
 }
@@ -536,6 +608,10 @@ mod tests {
             assert!(out.join("sub/empty").is_dir() && out.join("sub/zero").is_file(), "{format:?}");
             let age = |p: &Path| fs::metadata(p).unwrap().mtime();
             assert!((age(&out.join("run.sh")) - age(&top.join("run.sh"))).abs() <= 2, "{format:?}");
+            let (list, more) = contents(&archive, 100).unwrap();
+            assert!(!more && list.iter().any(|(n, s)| n == "Проект/sub/big.bin" && *s == 300_000), "{list:?}");
+            let (list, more) = contents(&archive, 2).unwrap();
+            assert!(more && list.len() == 2, "{format:?}");
         }
     }
 

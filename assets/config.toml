@@ -12,6 +12,9 @@ icon_theme = "kamina"
 # "auto", or a command such as "kitty" or "foot --working-directory={dir}"
 terminal = "auto"
 
+# "auto" follows the system; or "en", "ru", "es"
+language = "auto"
+
 animations = true
 
 [window]
@@ -24,6 +27,8 @@ sidebar_opacity = 1.0
 decorations = "auto"
 # "auto", "gpu" or "software" (less memory, but no transparency). Needs a restart.
 renderer = "auto"
+# Opens the tabs of the last time, when started without a folder
+restore_tabs = false
 
 [font]
 # Empty means Adwaita Sans, or the system sans-serif font. Family and weight need a restart.
@@ -45,6 +50,8 @@ thumbnails = true
 single_click = false
 # Typing searches the open folder; true also looks into the folders below
 recursive_search = false
+# Marks changed and new files in Git repositories
+git = true
 
 [sidebar]
 show = true

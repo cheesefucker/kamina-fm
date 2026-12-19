@@ -34,7 +34,18 @@
 - **Understands a touchpad.** Two fingers to the right go back, to the left go forward.
 - **Has the everyday things.** Grid and list, tabs, thumbnails, bookmarks, drives, trash, undo, a terminal in the current folder and your own commands in the menu.
 
-> The interface is in English.
+Kamina can also:
+
+- show a file on Space: a picture, highlighted text, a PDF or what is in an archive;
+- rename many files at once, with numbers, the date and replacements, showing the result first;
+- search inside files and narrow a search by type, size and date;
+- open SFTP and SMB servers and LUKS encrypted drives, and remove USB drives safely;
+- show the speed and time left of a copy, pause it, and check for free space beforehand;
+- remember the view of single folders, frequent folders, recent files and tabs;
+- mark changed files in Git repositories;
+- show downloads from a browser and be the window where other programs choose files.
+
+The interface is in English, Russian and Spanish, following the language of the system.
 
 ## Download
 
@@ -95,8 +106,10 @@ packaging/linux/install.sh
 ### Open folders with Kamina by default
 
 ```bash
-xdg-mime default kamina.desktop inode/directory
+kamina --set-default
 ```
+
+Kamina then opens folders, answers "Show in folder" and chooses files for programs that use the portal. Log in again for the file chooser to work. `kamina --unset-default` gives showing and choosing files back to other programs.
 
 ## Useful keys
 
@@ -104,15 +117,21 @@ xdg-mime default kamina.desktop inode/directory
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Type a path; `Tab` completes it |
 | any letter | Search in this folder |
+| `Space` | Quick look; the arrows step through files |
+| `Ctrl+Shift+P` | Find any command |
+| `Ctrl+J` | Go to a frequent folder |
+| `Ctrl+Shift+F` | Search inside files |
+| `F2` | Rename one or many files |
+| `Ctrl+Shift+D` / `Ctrl+M` | Duplicate / create a link |
 | `F4`, `Ctrl+.` | Open a terminal here |
 | `Backspace`, `Alt+←` / `Alt+→` | Back / forward |
 | `Alt+↑` | Parent folder |
 | two fingers right / left | Back / forward |
-| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | New tab / close tab / reopen it |
 | `Ctrl+1` / `Ctrl+2` | Grid / list |
 | `Ctrl` + scroll | Icon size |
 | `Ctrl+Shift+E` / `Ctrl+Shift+A` | Extract here / compress |
-| `Ctrl+Z` | Undo |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `F9` | Show or hide the sidebar |
 | `Ctrl+,` / `F1` | Preferences / all shortcuts |
 
@@ -165,8 +184,10 @@ Colors: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accen
 
 - **The window is not transparent.** Transparency needs a Vulkan driver (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` on Arch, `mesa-vulkan-drivers` on Ubuntu) and a compositor.
 - **Drives are not mounted.** Install `udisks2`.
+- **Network folders do not open.** Install `gvfs` (on Ubuntu `gvfs-backends` and `gvfs-fuse`), and for SMB on Arch also `gvfs-smb`.
+- **PDF files have no preview.** Install `poppler` (on Ubuntu `poppler-utils`).
 - **A RAR or ISO is not unpacked.** Install `bsdtar`: the package is `libarchive` on Arch and `libarchive-tools` on Ubuntu. RAR files with a password are not supported.
-- **Dragging files out of the window needs Wayland.** Copying and pasting files works on Wayland in compositors with a data-control protocol (Hyprland, Sway, KDE).
+- **Dragging files out of the window needs Wayland.** Copying and pasting files works on X11, and on Wayland in compositors with a data-control protocol (Hyprland, Sway, KDE).
 - **Something else**: [open an issue](https://github.com/cheesefucker/kamina-fm/issues) and describe what happened.
 
 ## 💖 Support the project

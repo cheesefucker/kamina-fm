@@ -1,4 +1,4 @@
-use crate::app::{App, Dialog, Drag, HEADER, Message, listen};
+use crate::app::{App, Dialog, Drag, HEADER, Message, Start, listen};
 use crate::config::Mode;
 use crate::entry::{self, Location};
 use crate::keys::Action;
@@ -39,7 +39,7 @@ impl Ui {
         std::os::unix::fs::symlink(root.join("Music"), root.join("Link to Music")).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let guard = runtime.enter();
-        let (app, _) = App::new(config_dir, Location::Dir(root.clone()), None);
+        let (app, _) = App::new(config_dir, Start { location: Some(Location::Dir(root.clone())), ..Default::default() });
         drop(guard);
         let mut ui = Self { app, root, cursor: Point::ORIGIN, _temp: temp, runtime };
         ui.load();
@@ -610,4 +610,335 @@ fn files_from_other_windows() {
     ui.send(Message::Dnd(Dnd::Enter { x: empty.x, y: empty.y, movable: true }));
     ui.send(Message::Dnd(Dnd::Files(crate::places::to_uri(&notes))));
     assert!(!ui.app.drop_here(), "already in this folder");
+}
+
+/// Loads what the quick look is waiting for, which the app does in the background.
+fn look(ui: &mut Ui) {
+    let Some(Dialog::Preview { entry, page, .. }) = &ui.app.dialog else { panic!("no preview") };
+    let (path, page) = (entry.path.clone(), *page);
+    let content = Arc::new(crate::preview::load(entry, page));
+    ui.send(Message::Previewed { path, page, content });
+}
+
+#[test]
+fn space_looks_into_files() {
+    use crate::preview::Content;
+    let mut ui = Ui::new("");
+    fs::write(ui.root.join("main.rs"), include_str!("main.rs")).unwrap();
+    image::RgbImage::from_fn(900, 500, |x, y| image::Rgb([(x / 4) as u8, (y / 2) as u8, 160])).save(ui.root.join("photo.png")).unwrap();
+    ui.load();
+    let code = ui.item("main.rs");
+    ui.click(code, Button::Left);
+    ui.named(Named::Space);
+    look(&mut ui);
+    assert!(matches!(&ui.app.dialog, Some(Dialog::Preview { content: Some(c), .. }) if matches!(**c, Content::Text { .. })));
+    ui.shot("preview-code");
+    while ui.selected() != ["photo.png"] {
+        ui.named(Named::ArrowRight);
+    }
+    look(&mut ui);
+    ui.shot("preview-picture");
+    ui.named(Named::ArrowRight);
+    let Some(Dialog::Preview { entry, content, .. }) = &ui.app.dialog else { panic!() };
+    assert!(entry.name != "photo.png" && content.is_none());
+    // News about a file that is no longer shown are ignored.
+    let late = Arc::new(Content::Nothing(String::new()));
+    let path = ui.root.join("photo.png");
+    ui.send(Message::Previewed { path, page: 0, content: late });
+    assert!(matches!(&ui.app.dialog, Some(Dialog::Preview { content: None, .. })));
+    ui.named(Named::Space);
+    assert!(ui.app.dialog.is_none() && ui.app.tab().search.is_none());
+}
+
+#[test]
+fn many_files_get_names() {
+    use crate::app::Field;
+    let mut ui = Ui::new("");
+    for name in ["notes.txt", "song.mp3", "main.rs"] {
+        let path = ui.root.join(name);
+        ui.app.tab_mut().selected.insert(path);
+    }
+    ui.named(Named::F2);
+    assert!(matches!(ui.app.dialog, Some(Dialog::Renames { .. })));
+    ui.send(Message::Field(Field::Template, "a/b".into()));
+    ui.send(Message::Field(Field::Start, "7x".into()));
+    ui.send(Message::DialogSubmit);
+    ui.send(Message::Field(Field::Template, "{nn} {name}".into()));
+    ui.shot("renames");
+    ui.send(Message::DialogSubmit);
+    assert!(ui.app.dialog.is_none());
+    let last = ui.root.join("09 song.mp3");
+    wait(|| last.exists());
+    assert!(ui.root.join("07 main.rs").exists() && ui.root.join("08 notes.txt").exists());
+}
+
+#[test]
+fn undo_and_redo_take_turns() {
+    use crate::ops::{Event as Done, Job, Undo};
+    let mut ui = Ui::new("");
+    let finish = |ui: &mut Ui, undo: Option<Undo>| {
+        let id = ui.app.operations.last().unwrap().id;
+        ui.send(Message::Op(Done::Done { id, message: "done".into(), undo, errors: vec![], select: vec![] }));
+    };
+    let note = |ui: &Ui| ui.app.toast.as_ref().map(|t| (t.text.clone(), t.undo));
+    let change = || Some(Undo::Created(vec!["/nowhere/a".into()]));
+    ui.send(Message::Act(Action::Redo));
+    assert_eq!(note(&ui), Some(("Nothing to redo".into(), false)));
+    for _ in 0..2 {
+        let guard = ui.runtime.enter();
+        let _ = ui.app.start_job(Job::Delete(vec![]));
+        drop(guard);
+        finish(&mut ui, change());
+        assert_eq!(note(&ui), Some(("done".into(), true)));
+        ui.send(Message::Act(Action::Undo));
+        finish(&mut ui, change());
+        assert_eq!(note(&ui), Some(("Undone".into(), false)));
+        ui.send(Message::Act(Action::Redo));
+        finish(&mut ui, change());
+        assert_eq!(note(&ui), Some(("Redone".into(), false)));
+        ui.send(Message::Act(Action::Undo));
+        finish(&mut ui, change());
+    }
+    // A new change leaves nothing to repeat.
+    let guard = ui.runtime.enter();
+    let _ = ui.app.start_job(Job::Delete(vec![]));
+    drop(guard);
+    finish(&mut ui, change());
+    ui.send(Message::Act(Action::Redo));
+    assert_eq!(note(&ui), Some(("Nothing to redo".into(), false)));
+}
+
+#[test]
+fn commands_and_folders_are_found() {
+    let mut ui = Ui::new("language = \"ru\"\n");
+    ui.press(Key::Character("P".into()), Code::KeyP, Modifiers::CTRL | Modifiers::SHIFT);
+    ui.shot("palette");
+    ui.send(Message::DialogText("grid view".into()));
+    ui.send(Message::DialogText("вид списк".into()));
+    ui.send(Message::DialogText("новая вкладка".into()));
+    ui.named(Named::ArrowDown);
+    ui.send(Message::DialogSubmit);
+    assert!(ui.app.dialog.is_none());
+    assert_eq!(ui.app.tabs.len(), 2);
+    let music = ui.root.join("Music");
+    ui.send(Message::Go(Location::Dir(music.clone())));
+    assert_eq!(ui.app.state.frequent(), [music.clone()]);
+    ui.send(Message::Act(Action::Back));
+    let root = ui.root.clone();
+    ui.send(Message::Jumps(vec![root.join("Projects"), music]));
+    ui.send(Message::DialogText("MUS".into()));
+    ui.shot("jump");
+    ui.send(Message::DialogSubmit);
+    assert_eq!(ui.app.title(), "Music");
+}
+
+#[test]
+fn folders_keep_their_view() {
+    let mut ui = Ui::new("");
+    let music = Location::Dir(ui.root.join("Music"));
+    ui.send(Message::Go(music.clone()));
+    ui.send(Message::Act(Action::RememberView));
+    ui.send(Message::Act(Action::ViewList));
+    ui.send(Message::SortBy(crate::config::Sort::Size));
+    assert_eq!(ui.app.config.view.mode, Mode::Grid, "only this folder changes");
+    let view = |ui: &Ui| (ui.app.tab().mode, ui.app.tab().sort);
+    ui.send(Message::Act(Action::Back));
+    assert_eq!(view(&ui), (Mode::Grid, crate::config::Sort::Name));
+    ui.send(Message::GoIn(music.clone(), false));
+    assert_eq!(view(&ui), (Mode::List, crate::config::Sort::Size));
+    ui.send(Message::Act(Action::RememberView));
+    assert_eq!(view(&ui), (Mode::Grid, crate::config::Sort::Name));
+    ui.send(Message::Act(Action::CloseTab));
+    assert_eq!(ui.app.tabs.len(), 1);
+    ui.send(Message::Act(Action::ReopenTab));
+    assert_eq!((ui.app.tabs.len(), ui.app.tab().location.clone()), (2, music));
+}
+
+#[test]
+fn tabs_come_back() {
+    let mut ui = Ui::new("[window]\nrestore_tabs = true\n");
+    let music = ui.root.join("Music");
+    ui.send(Message::GoIn(Location::Dir(music.clone()), false));
+    ui.send(Message::Tab(0));
+    let guard = ui.runtime.enter();
+    let (again, _) = App::new(ui.app.config_dir.clone(), Start::default());
+    drop(guard);
+    let places: Vec<_> = again.tabs.iter().filter_map(|t| t.location.path()).collect();
+    assert_eq!(places, [ui.root.as_path(), &music]);
+    assert_eq!(again.active, 0);
+}
+
+#[test]
+fn filters_narrow_a_search() {
+    use crate::entry::{Filter, Kind};
+    let mut ui = Ui::new("");
+    ui.send(Message::Act(Action::Search));
+    let images = Filter { kind: Some(Kind::Image), ..Default::default() };
+    ui.send(Message::Filter(images));
+    assert_eq!(ui.app.tab().shown.len(), 1);
+    let photo = ui.item("photo.png");
+    ui.click(photo, Button::Left);
+    assert_eq!(ui.selected(), ["photo.png"], "the filters move the files down");
+    ui.shot("filters");
+    ui.send(Message::FilterMenu(crate::app::FilterPart::Size, Point::new(600.0, 100.0)));
+    ui.shot("filter-menu");
+    ui.send(Message::Filter(Filter { contents: true, deep: true, ..Default::default() }));
+    ui.send(Message::SearchEdit("note".into()));
+    assert!(ui.app.tab().searching && ui.app.tab().shown.is_empty());
+    ui.named(Named::Escape);
+    assert!(ui.app.tab().search.is_none() && ui.app.tab().filter == Filter::default());
+    assert!(ui.app.tab().shown.len() > 10);
+}
+
+#[test]
+fn files_are_chosen_for_others() {
+    use crate::chooser::Request;
+    let open = |request: Request| {
+        let mut ui = Ui::new("");
+        ui.app.chooser = Some(crate::chooser::Chooser::new(request));
+        ui.load();
+        ui
+    };
+    let reply = |ui: &Ui| ui.app.chooser.as_ref().unwrap().reply.clone().map(|r| r.paths);
+    let filters = vec![("Pictures".to_string(), vec![(0, "*.PNG".to_string()), (1, "video/*".into())]), ("All".into(), vec![(0, "*".into())])];
+    let mut ui = open(Request { filters, ..Default::default() });
+    assert!(ui.app.tab().shown.iter().all(|e| e.dir || e.name == "photo.png" || e.name == "trailer.mp4"));
+    ui.shot("choose");
+    ui.send(Message::ChooserFilter(1));
+    let (notes, song) = (ui.item("notes.txt"), ui.item("song.mp3"));
+    ui.click(notes, Button::Left);
+    ui.send(Message::Mods(Modifiers::CTRL));
+    ui.click(song, Button::Left);
+    ui.send(Message::Mods(Modifiers::empty()));
+    ui.send(Message::Chosen);
+    assert_eq!(reply(&ui), None, "only one file was asked for");
+    ui.click(notes, Button::Left);
+    ui.send(Message::Chosen);
+    assert_eq!(reply(&ui), Some(vec![ui.root.join("notes.txt")]));
+
+    let mut ui = open(Request { save: true, name: Some("new.txt".into()), ..Default::default() });
+    let notes = ui.item("notes.txt");
+    ui.click(notes, Button::Left);
+    assert_eq!(ui.app.chooser.as_ref().unwrap().name, "notes.txt");
+    ui.shot("save");
+    ui.send(Message::Chosen);
+    assert!(matches!(ui.app.dialog, Some(Dialog::Overwrite(_))) && reply(&ui).is_none());
+    ui.shot("overwrite");
+    ui.named(Named::Escape);
+    ui.send(Message::ChooserName("Music/other.txt".into()));
+    ui.send(Message::Chosen);
+    assert_eq!(reply(&ui), Some(vec![ui.root.join("Music/other.txt")]));
+
+    let mut ui = open(Request { directory: true, ..Default::default() });
+    assert!(ui.app.tab().shown.iter().all(|e| e.dir));
+    ui.send(Message::Chosen);
+    assert_eq!(reply(&ui), Some(vec![ui.root.clone()]));
+}
+
+#[test]
+fn servers_drives_and_marks() {
+    use crate::places::{Drive, Kind, Refused, Space};
+    let mut ui = Ui::new("");
+    let space = Space { free: 30_000_000_000, total: 500_000_000_000 };
+    let drive = |name: &str, kind, mount: Option<&str>, space| Drive {
+        device: format!("/dev/{name}"),
+        name: name.into(),
+        mount: mount.map(Into::into),
+        kind,
+        vault: None,
+        disk: None,
+        space,
+    };
+    let drives = vec![
+        drive("Stick", Kind::Disk, Some("/run/media/me/stick"), Some(space)),
+        drive("Backup", Kind::Locked, None, None),
+        drive("me@example.org", Kind::Network, Some("/run/user/1/gvfs/x"), None),
+    ];
+    ui.send(Message::Drives(drives, Some(Space { free: 200_000_000_000, ..space })));
+    let marks = [("notes.txt", crate::git::Status::New), ("Projects", crate::git::Status::Modified), ("song.mp3", crate::git::Status::Conflict)];
+    let marks = marks.map(|(name, status)| (ui.root.join(name), status)).into();
+    let (tab, dir) = (ui.app.tab().id, ui.root.clone());
+    ui.send(Message::Git { tab, dir, marks, repo: None });
+    ui.shot("drives");
+    ui.send(Message::Mount("/dev/Backup".into()));
+    assert!(matches!(ui.app.dialog, Some(Dialog::Unlock { .. })));
+    ui.send(Message::Unlocked(Err("Wrong password, try again".into())));
+    ui.shot("unlock");
+    ui.named(Named::Escape);
+    ui.send(Message::Act(Action::Connect));
+    ui.send(Message::Field(crate::app::Field::Address, "me:secret@host".into()));
+    ui.send(Message::Connected(Err(Refused::Unknown("Cannot verify the identity of “host”.\nSHA256:abc".into()))));
+    ui.shot("connect");
+    let music = ui.root.join("Music");
+    ui.send(Message::Connected(Ok(music)));
+    assert_eq!(ui.app.title(), "Music");
+    assert_eq!(ui.app.state.servers, ["sftp://me@host/"]);
+    let saved = fs::read_to_string(ui.app.config_dir.join("state.json")).unwrap();
+    assert!(!saved.contains("secret"));
+}
+
+#[test]
+fn rights_change_and_come_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ui = Ui::new("");
+    let path = ui.root.join("main.rs");
+    let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    let before = mode();
+    let at = ui.item("main.rs");
+    ui.click(at, Button::Left);
+    ui.send(Message::Act(Action::Properties));
+    ui.shot("rights");
+    ui.send(Message::SetMode(path.clone(), before | 0o100));
+    assert_eq!(mode(), before | 0o100);
+    ui.send(Message::CloseDialog);
+    ui.send(Message::Act(Action::Undo));
+    wait(|| mode() == before);
+}
+
+#[test]
+fn other_languages_fit() {
+    if std::env::var_os("KAMINA_SHOTS").is_none() {
+        return;
+    }
+    for lang in ["ru", "es"] {
+        let mut ui = Ui::new(&format!("language = \"{lang}\"\n"));
+        let at = ui.item("notes.txt");
+        ui.click(at, Button::Right);
+        ui.shot(&format!("{lang}-menu"));
+        ui.send(Message::CloseMenu);
+        ui.send(Message::Act(Action::Properties));
+        ui.shot(&format!("{lang}-properties"));
+        ui.send(Message::CloseDialog);
+        ui.send(Message::Act(Action::SelectAll));
+        ui.send(Message::Act(Action::Rename));
+        ui.shot(&format!("{lang}-renames"));
+        ui.send(Message::CloseDialog);
+        ui.send(Message::Act(Action::ViewList));
+        ui.send(Message::Act(Action::Search));
+        ui.shot(&format!("{lang}-list"));
+        ui.send(Message::Resized(Size::new(1100.0, 2100.0)));
+        ui.send(Message::Act(Action::Preferences));
+        ui.shot(&format!("{lang}-preferences"));
+    }
+}
+
+#[test]
+fn copying_tells_how_long() {
+    let mut ui = Ui::new("");
+    let control = ui.root.join("big");
+    fs::write(&control, vec![0; 1000]).unwrap();
+    let guard = ui.runtime.enter();
+    let _ = ui.app.start_job(crate::ops::Job::Copy { items: vec![control], dest: ui.root.join("Music") });
+    drop(guard);
+    let id = ui.app.operations[0].id;
+    ui.send(Message::ShowOp(id));
+    let progress = |done| Message::Op(crate::ops::Event::Progress { id, done, total: 2_000_000_000, name: "film.mkv".into() });
+    ui.send(progress(1));
+    std::thread::sleep(Duration::from_millis(520));
+    ui.send(progress(60_000_000));
+    let detail = ui.app.operations[0].detail().unwrap();
+    assert!(detail.starts_with("60.0 MB of 2.0 GB · ") && detail.ends_with("s left"), "{detail}");
+    ui.shot("copying");
+    ui.send(Message::Pause(id));
+    assert_eq!(ui.app.operations[0].detail().unwrap(), "60.0 MB of 2.0 GB · paused");
 }

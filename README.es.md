@@ -34,7 +34,18 @@
 - **Entiende el panel táctil.** Dos dedos a la derecha para volver atrás, a la izquierda para avanzar.
 - **Tiene lo de cada día.** Cuadrícula y lista, pestañas, miniaturas, marcadores, unidades, papelera, deshacer, una terminal en la carpeta actual y tus propios comandos en el menú.
 
-> La interfaz está en inglés.
+Kamina también puede:
+
+- mostrar un archivo con la barra espaciadora: imágenes, texto con colores, PDF o el contenido de un comprimido;
+- renombrar muchos archivos a la vez, con números, fecha y reemplazos, viendo antes el resultado;
+- buscar dentro de los archivos y filtrar por tipo, tamaño y fecha;
+- abrir servidores SFTP y SMB, unidades cifradas con LUKS, y extraer memorias USB con seguridad;
+- mostrar la velocidad y el tiempo restante al copiar, pausar la copia y comprobar antes el espacio;
+- recordar la vista de cada carpeta, las carpetas frecuentes, los archivos recientes y las pestañas;
+- marcar los archivos cambiados en repositorios Git;
+- mostrar las descargas del navegador y ser la ventana para elegir archivos en otros programas.
+
+La interfaz está en español, inglés y ruso, según el idioma del sistema.
 
 ## Descargar
 
@@ -95,8 +106,10 @@ packaging/linux/install.sh
 ### Abrir las carpetas con Kamina por defecto
 
 ```bash
-xdg-mime default kamina.desktop inode/directory
+kamina --set-default
 ```
+
+Desde entonces Kamina abre las carpetas, responde a «Mostrar en la carpeta» y elige archivos para los programas que usan el portal. Para que funcione la ventana de selección, vuelve a iniciar sesión. `kamina --unset-default` devuelve esas dos funciones a otros programas.
 
 ## Teclas útiles
 
@@ -104,15 +117,21 @@ xdg-mime default kamina.desktop inode/directory
 | --- | --- |
 | `Ctrl+L`, `/`, `~` | Escribir una ruta; `Tab` la completa |
 | cualquier letra | Buscar en esta carpeta |
+| `Espacio` | Vista rápida; las flechas pasan de archivo |
+| `Ctrl+Shift+P` | Buscar cualquier comando |
+| `Ctrl+J` | Ir a una carpeta frecuente |
+| `Ctrl+Shift+F` | Buscar dentro de los archivos |
+| `F2` | Renombrar uno o varios archivos |
+| `Ctrl+Shift+D` / `Ctrl+M` | Duplicar / crear enlace |
 | `F4`, `Ctrl+.` | Abrir una terminal aquí |
 | `Backspace`, `Alt+←` / `Alt+→` | Atrás / adelante |
 | `Alt+↑` | Carpeta superior |
 | dos dedos a la derecha / izquierda | Atrás / adelante |
-| `Ctrl+T` / `Ctrl+W` | Nueva pestaña / cerrar pestaña |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva pestaña / cerrar / reabrir la cerrada |
 | `Ctrl+1` / `Ctrl+2` | Cuadrícula / lista |
 | `Ctrl` + desplazamiento | Tamaño de los iconos |
 | `Ctrl+Shift+E` / `Ctrl+Shift+A` | Extraer aquí / comprimir |
-| `Ctrl+Z` | Deshacer |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Deshacer / rehacer |
 | `F9` | Mostrar u ocultar la barra lateral |
 | `Ctrl+,` / `F1` | Preferencias / todos los atajos |
 
@@ -120,7 +139,7 @@ Al arrastrar, los archivos se mueven dentro de la misma unidad y se copian a otr
 
 ## Ajustes
 
-Los temas, la opacidad y los iconos se cambian en **Preferences** (`Ctrl+,`). Todo está en `~/.config/kamina/config.toml`, con cada opción explicada. Los cambios se aplican al guardar el archivo; solo la fuente, su grosor y el modo de dibujado necesitan reiniciar.
+Los temas, la opacidad y los iconos se cambian en **Preferencias** (`Ctrl+,`). Todo está en `~/.config/kamina/config.toml`, con cada opción explicada. Los cambios se aplican al guardar el archivo; solo la fuente, su grosor y el modo de dibujado necesitan reiniciar.
 
 ```toml
 theme = "rose-pine"
@@ -165,8 +184,10 @@ Colores: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_acce
 
 - **La ventana no es transparente.** Hace falta un controlador de Vulkan (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` en Arch, `mesa-vulkan-drivers` en Ubuntu) y un compositor.
 - **No se montan las unidades.** Instala `udisks2`.
+- **No se abren las carpetas de red.** Instala `gvfs` (en Ubuntu `gvfs-backends` y `gvfs-fuse`); para SMB en Arch también `gvfs-smb`.
+- **No hay vista previa de PDF.** Instala `poppler` (en Ubuntu `poppler-utils`).
 - **No se descomprime un RAR o un ISO.** Instala `bsdtar`: el paquete es `libarchive` en Arch y `libarchive-tools` en Ubuntu. Los RAR con contraseña no son compatibles.
-- **Arrastrar archivos fuera de la ventana requiere Wayland.** Copiar y pegar archivos funciona en Wayland, con compositores que tengan el protocolo data-control (Hyprland, Sway, KDE).
+- **Arrastrar archivos fuera de la ventana requiere Wayland.** Copiar y pegar archivos funciona en X11 y, en Wayland, con compositores que tengan el protocolo data-control (Hyprland, Sway, KDE).
 - **Otra cosa**: [abre un issue](https://github.com/cheesefucker/kamina-fm/issues) y describe lo que pasó.
 
 ## 💖 Apoyar el proyecto

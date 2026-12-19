@@ -35,9 +35,21 @@ pub fn open(path: &Path) -> Result<(), String> {
     detach(Command::new("xdg-open").arg(path).current_dir(dir))
 }
 
+/// The program itself. After an update the running one is gone, and the new one has its name.
+pub fn own_path() -> PathBuf {
+    let path = std::env::current_exe().unwrap_or_else(|_| "kamina".into());
+    match path.to_string_lossy().strip_suffix(" (deleted)") {
+        Some(name) => name.into(),
+        None => path,
+    }
+}
+
+pub fn own_window(args: Vec<OsString>) -> Result<(), String> {
+    detach(Command::new(own_path()).args(args))
+}
+
 pub fn new_window(path: Option<&Path>) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    detach(Command::new(exe).args(path))
+    own_window(path.map(OsString::from).into_iter().collect())
 }
 
 fn in_path(name: &str) -> bool {
@@ -70,7 +82,7 @@ fn terminal_command(setting: &str) -> Option<Vec<String>> {
 
 pub fn terminal(setting: &str, dir: &Path) -> Result<(), String> {
     let parts = terminal_command(setting)
-        .ok_or("No terminal found. Set `terminal` in config.toml")?;
+        .ok_or(crate::t!("No terminal found. Set `terminal` in config.toml"))?;
     let text = dir.to_string_lossy();
     let mut command = Command::new(&parts[0]);
     command.args(parts[1..].iter().map(|p| p.replace("{dir}", &text)));
@@ -269,7 +281,7 @@ pub fn launch(app: &App, files: &[PathBuf], terminal: &str) -> Result<(), String
     }
     if app.terminal {
         let mut full: Vec<OsString> =
-            terminal_command(terminal).ok_or("No terminal found")?.into_iter().map(Into::into).collect();
+            terminal_command(terminal).ok_or(crate::t!("No terminal found. Set `terminal` in config.toml"))?.into_iter().map(Into::into).collect();
         if full[0] != "xdg-terminal-exec" {
             full.push("-e".into());
         }
@@ -277,7 +289,7 @@ pub fn launch(app: &App, files: &[PathBuf], terminal: &str) -> Result<(), String
         args = full;
     }
     let mut parts = args.into_iter();
-    let program = parts.next().ok_or("The application has an empty command")?;
+    let program = parts.next().ok_or(crate::t!("The application has an empty command"))?;
     detach(Command::new(program).args(parts))?;
     if single {
         for file in files.iter().skip(1) {

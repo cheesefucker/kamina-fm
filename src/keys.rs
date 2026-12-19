@@ -26,6 +26,11 @@ actions! {
     Delete "delete" "Delete Permanently…" "Files" ["shift+delete"];
     EmptyTrash "empty-trash" "Empty Trash…" "Files" [];
     Undo "undo" "Undo" "Files" ["ctrl+z"];
+    Redo "redo" "Redo" "Files" ["ctrl+shift+z", "ctrl+y"];
+    Preview "preview" "Quick Look" "Files" ["space"];
+    Duplicate "duplicate" "Duplicate" "Files" ["ctrl+shift+d"];
+    Link "create-link" "Create Link" "Files" ["ctrl+m"];
+    PasteLink "paste-link" "Paste as Link" "Files" ["ctrl+shift+v"];
     Extract "extract" "Extract Here" "Files" ["ctrl+shift+e"];
     ExtractTo "extract-to" "Extract To…" "Files" [];
     Compress "compress" "Compress…" "Files" ["ctrl+shift+a"];
@@ -38,6 +43,10 @@ actions! {
     Home "home" "Home Folder" "Navigation" ["alt+home"];
     Location "location" "Type a Path" "Navigation" ["ctrl+l", "f6"];
     Search "search" "Search" "Navigation" ["ctrl+f", "f3"];
+    SearchContents "search-contents" "Search in File Contents" "Navigation" ["ctrl+shift+f"];
+    Jump "jump" "Go to Frequent Folder" "Navigation" ["ctrl+j"];
+    Recent "recent" "Recent Files" "Navigation" [];
+    Connect "connect" "Connect to Server…" "Navigation" [];
     Reload "reload" "Reload" "Navigation" ["f5", "ctrl+r"];
     Terminal "terminal" "Open Terminal Here" "Navigation" ["f4", "ctrl+."];
     Bookmark "bookmark" "Add or Remove Bookmark" "Navigation" ["ctrl+d"];
@@ -52,6 +61,7 @@ actions! {
     ToggleSelect "toggle-select" "Select or Deselect" "Navigation" ["ctrl+space"];
     NewTab "new-tab" "New Tab" "Window" ["ctrl+t"];
     CloseTab "close-tab" "Close Tab" "Window" ["ctrl+w"];
+    ReopenTab "reopen-tab" "Reopen Closed Tab" "Window" ["ctrl+shift+t"];
     NextTab "next-tab" "Next Tab" "Window" ["ctrl+tab", "ctrl+pagedown"];
     PrevTab "previous-tab" "Previous Tab" "Window" ["ctrl+shift+tab", "ctrl+pageup"];
     NewWindow "new-window" "New Window" "Window" ["ctrl+n"];
@@ -63,6 +73,8 @@ actions! {
     ZoomReset "zoom-reset" "Reset Zoom" "View" ["ctrl+0"];
     ToggleHidden "toggle-hidden" "Show Hidden Files" "View" ["ctrl+h"];
     ToggleSidebar "toggle-sidebar" "Show Sidebar" "View" ["f9"];
+    RememberView "remember-view" "Remember View of This Folder" "View" [];
+    Palette "palette" "All Commands" "Window" ["ctrl+shift+p"];
     Preferences "preferences" "Preferences" "Window" ["ctrl+,"];
     EditConfig "edit-config" "Edit Config File" "Window" [];
     Shortcuts "shortcuts" "Keyboard Shortcuts" "Window" ["f1", "ctrl+?"];
@@ -70,7 +82,7 @@ actions! {
 
 impl Action {
     pub fn title(self) -> &'static str {
-        ACTIONS.iter().find(|a| a.0 == self).map_or("", |a| a.2)
+        ACTIONS.iter().find(|a| a.0 == self).map_or("", |a| crate::i18n::tr(a.2))
     }
 
     pub fn is_cursor(self) -> bool {
@@ -227,7 +239,7 @@ impl Keymap {
         let mut defaults = Vec::new();
         for name in config.keys.keys() {
             if !ACTIONS.iter().any(|a| a.1 == name) {
-                errors.push(format!("[keys]: unknown action '{name}'"));
+                errors.push(crate::t!("[keys]: unknown action '{}'", name));
             }
         }
         let mut add = |list: &mut Vec<Binding>, text: &str, target: Target| {
@@ -236,7 +248,7 @@ impl Keymap {
             }
             match parse(text) {
                 Some(combos) => list.push(Binding { combos, target }),
-                None => errors.push(format!("[keys]: cannot read shortcut '{text}'")),
+                None => errors.push(crate::t!("[keys]: cannot read shortcut '{}'", text)),
             }
         };
         for (index, command) in config.commands.iter().enumerate() {

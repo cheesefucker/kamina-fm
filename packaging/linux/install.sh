@@ -16,6 +16,9 @@ done
 bin="$prefix/bin"
 applications="$prefix/share/applications"
 icons="$prefix/share/icons/hicolor"
+services="$prefix/share/dbus-1/services"
+portals="$prefix/share/xdg-desktop-portal/portals"
+chooser=org.freedesktop.impl.portal.desktop.kamina.service
 
 refresh() {
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$applications" >/dev/null 2>&1 || true
@@ -23,6 +26,8 @@ refresh() {
 }
 
 if [ "$uninstall" = 1 ]; then
+    [ -x "$bin/kamina" ] && "$bin/kamina" --unset-default >/dev/null 2>&1 || true
+    rm -f "$services/$chooser" "$portals/kamina.portal"
     rm -f "$bin/kamina" "$applications/kamina.desktop" "$icons/scalable/apps/kamina.svg"
     refresh
     echo "Kamina is removed. Your settings are still in ~/.config/kamina"
@@ -43,6 +48,9 @@ install -Dm755 "$binary" "$bin/kamina"
 install -Dm644 "$icon" "$icons/scalable/apps/kamina.svg"
 mkdir -p "$applications"
 sed "s|^Exec=kamina|Exec=$bin/kamina|" "$here/kamina.desktop" > "$applications/kamina.desktop"
+mkdir -p "$services"
+sed "s|^Exec=/usr/bin/kamina|Exec=$bin/kamina|" "$here/$chooser" > "$services/$chooser"
+install -Dm644 "$here/kamina.portal" "$portals/kamina.portal"
 refresh
 echo "Kamina is installed in $bin"
-echo "To open folders with it by default: xdg-mime default kamina.desktop inode/directory"
+echo "To open folders, show downloads and choose files with it: kamina --set-default"

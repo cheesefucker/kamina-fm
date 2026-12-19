@@ -10,6 +10,6 @@ stage="$root/target/linux-stage/$name"
 cd "$root"
 cargo build --release --locked
 rm -rf "$stage" && mkdir -p "$stage" "$root/dist"
-cp target/release/kamina packaging/linux/install.sh packaging/linux/kamina.desktop assets/kamina.svg LICENSE README.md "$stage/"
+cp target/release/kamina packaging/linux/install.sh packaging/linux/kamina.desktop packaging/linux/kamina.portal packaging/linux/*.service assets/kamina.svg LICENSE README.md "$stage/"
 tar -C "$root/target/linux-stage" -czf "$root/dist/$name.tar.gz" "$name"
 echo "archive: $root/dist/$name.tar.gz"

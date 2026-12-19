@@ -64,7 +64,7 @@ pub fn load(path: &Path, mime: &str, mtime: i64) -> Option<Pixels> {
         }
     }
     let in_cache = path.starts_with(&cache);
-    let image = if builtin(mime) { decode(path) } else { external(path, &uri, mime) }?;
+    let image = if builtin(mime) { decode(path) } else { external(path, mime, SIZE) }?;
     let small = if image.width() > SIZE || image.height() > SIZE {
         image.thumbnail(SIZE, SIZE)
     } else {
@@ -78,7 +78,7 @@ pub fn load(path: &Path, mime: &str, mtime: i64) -> Option<Pixels> {
     Some(pixels)
 }
 
-fn decode(path: &Path) -> Option<image::DynamicImage> {
+pub fn decode(path: &Path) -> Option<image::DynamicImage> {
     use image::ImageDecoder;
     let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
@@ -93,12 +93,14 @@ fn decode(path: &Path) -> Option<image::DynamicImage> {
     Some(image)
 }
 
-fn external(path: &Path, uri: &str, mime: &str) -> Option<image::DynamicImage> {
+/// Draws a file with the thumbnailer that is installed for its type.
+pub fn external(path: &Path, mime: &str, size: u32) -> Option<image::DynamicImage> {
+    let uri = places::to_uri(path);
     let tool = EXTERNAL.iter().find(|t| t.mimes.iter().any(|m| m == mime))?;
     let out = std::env::temp_dir().join(format!(
-        "kamina-{}-{:x}.png",
+        "kamina-{}-{size}-{:x}.png",
         std::process::id(),
-        md5::compute(uri)
+        md5::compute(&uri)
     ));
     let mut parts = tool.exec.split_whitespace();
     let mut command = Command::new(parts.next()?);
@@ -107,8 +109,8 @@ fn external(path: &Path, uri: &str, mime: &str) -> Option<image::DynamicImage> {
             "%i" => command.arg(path),
             "%o" => command.arg(&out),
             _ => command.arg(
-                part.replace("%u", uri)
-                    .replace("%s", &SIZE.to_string())
+                part.replace("%u", &uri)
+                    .replace("%s", &size.to_string())
                     .replace("%o", &out.to_string_lossy())
                     .replace("%i", &path.to_string_lossy()),
             ),

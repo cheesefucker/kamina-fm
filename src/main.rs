@@ -2,29 +2,37 @@ mod app;
 mod apps;
 mod archive;
 mod builtin_themes;
+mod chooser;
 mod clip;
 mod config;
 mod dnd;
 mod entry;
 mod frame;
 mod geometry;
+mod git;
 mod hit;
+mod i18n;
 mod icons;
 mod keys;
 mod motion;
 mod ops;
 mod places;
+mod preview;
+mod rename;
+mod service;
+mod state;
 mod symbols;
 mod theme;
 mod thumbs;
 #[cfg(test)]
 mod ui_tests;
 mod view;
+mod x11;
 
 use config::{AutoBool, Config};
 use entry::Location;
 use iced::{Font, Size, font::Weight, window};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static FONT: OnceLock<Font> = OnceLock::new();
@@ -45,6 +53,12 @@ Kamina, a light and themeable file manager
 Usage: kamina [PATH]
 
   PATH             A folder to open, or a file to show in its folder
+  --select PATH…   Show files in their folder and select them
+  --properties PATH…
+                   The same, with their properties open
+  --set-default    Open folders, show downloads and choose files with Kamina
+  --unset-default  Leave showing and choosing files to other programs again
+  --service        Serve other programs over D-Bus; started by the system when needed
   --list-themes    Print the names of all themes
   --list-actions   Print actions for the [keys] section with their shortcuts
   -h, --help       Print this help
@@ -104,27 +118,37 @@ fn configured_font(setting: &config::Font) -> Option<Font> {
     Some(face(family, weights).unwrap_or(Font::with_name(family)))
 }
 
-fn start_location(arg: Option<&str>) -> (Location, Option<PathBuf>) {
+/// Where to start: `show` selects even folders in their parent.
+fn start_with(args: &[String], show: bool) -> app::Start {
     let base = std::env::current_dir().unwrap_or_else(|_| places::home());
-    let Some(arg) = arg else { return (Location::Dir(places::home()), None) };
-    if arg.starts_with("trash:") {
-        return (Location::Trash, None);
+    let mut start = app::Start::default();
+    for arg in args {
+        if arg.starts_with("trash:") {
+            return app::Start { location: Some(Location::Trash), ..Default::default() };
+        }
+        if arg.starts_with("recent:") {
+            return app::Start { location: Some(Location::Recent), ..Default::default() };
+        }
+        let path = places::from_uri(arg).unwrap_or_else(|| base.join(arg));
+        let path = places::normalize(&path);
+        let folder = match path.parent() {
+            Some(parent) if show || path.is_file() => {
+                start.select.push(path.clone());
+                parent.to_path_buf()
+            }
+            _ => path,
+        };
+        start.location.get_or_insert(Location::Dir(folder));
     }
-    let path = match places::from_uri(arg) {
-        Some(path) => path,
-        None => base.join(arg),
-    };
-    let path = places::normalize(&path);
-    match path.parent() {
-        Some(parent) if path.is_file() => (Location::Dir(parent.to_path_buf()), Some(path.clone())),
-        _ => (Location::Dir(path), None),
-    }
+    start
 }
 
 fn main() -> iced::Result {
-    let arg = std::env::args().nth(1);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let arg = args.first();
     let config_dir = config::dir();
-    match arg.as_deref() {
+    let mut start = None;
+    match arg.map(String::as_str) {
         Some("-h" | "--help") => {
             println!("{HELP}");
             return Ok(());
@@ -149,6 +173,27 @@ fn main() -> iced::Result {
             }
             return Ok(());
         }
+        Some("--service") => {
+            if let Err(error) = service::run() {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some(flag @ ("--set-default" | "--unset-default")) => {
+            if let Err(error) = service::set_default(flag == "--set-default") {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some(flag @ ("--select" | "--properties")) => {
+            start = Some(app::Start { properties: flag == "--properties", ..start_with(&args[1..], true) });
+        }
+        Some("--choose") => {
+            let request = std::env::var(chooser::REQUEST).ok().and_then(|r| serde_json::from_str(&r).ok());
+            start = Some(app::Start { chooser: Some(request.unwrap_or_default()), ..Default::default() });
+        }
         Some(flag) if flag.starts_with('-') && !Path::new(flag).exists() => {
             eprintln!("Unknown option {flag}\n\n{HELP}");
             std::process::exit(2);
@@ -172,9 +217,11 @@ fn main() -> iced::Result {
         let _ = FONT.set(font);
     }
 
-    let (location, select) = start_location(arg.as_deref());
+    let start = start.unwrap_or_else(|| start_with(&args, false));
+    let choosing = start.chooser.is_some();
+    let id = if choosing { "kamina-chooser" } else { "kamina" };
     iced::application(
-        move || app::App::new(config_dir.clone(), location.clone(), select.clone()),
+        move || app::App::new(config_dir.clone(), start.clone()),
         app::App::update,
         view::view,
     )
@@ -186,7 +233,7 @@ fn main() -> iced::Result {
         text_color: app.palette.text,
     })
     .settings(iced::Settings {
-        id: Some("kamina".into()),
+        id: Some(id.into()),
         default_font: font(),
         default_text_size: config.font.size.into(),
         ..Default::default()
@@ -197,7 +244,7 @@ fn main() -> iced::Result {
         transparent: true,
         decorations: decorations(&config.window.decorations),
         platform_specific: window::settings::PlatformSpecific {
-            application_id: "kamina".into(),
+            application_id: id.into(),
             ..Default::default()
         },
         ..Default::default()

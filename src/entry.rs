@@ -1,5 +1,6 @@
 use crate::config::Sort;
 use crate::places;
+use crate::t;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -24,20 +25,23 @@ pub struct Entry {
 pub enum Location {
     Dir(PathBuf),
     Trash,
+    /// Files that were opened lately.
+    Recent,
 }
 
 impl Location {
     pub fn title(&self) -> String {
         match self {
             Self::Dir(path) => places::display_name(path),
-            Self::Trash => "Trash".into(),
+            Self::Trash => t!("Trash").into(),
+            Self::Recent => t!("Recent").into(),
         }
     }
 
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Dir(path) => Some(path),
-            Self::Trash => None,
+            Self::Trash | Self::Recent => None,
         }
     }
 }
@@ -129,20 +133,20 @@ impl Entry {
 
     pub fn kind(&self) -> String {
         if self.dir {
-            return "Folder".into();
+            return t!("Folder").into();
         }
         let sub = self.mime.split('/').nth(1).unwrap_or_default();
         match category(self.mime) {
-            Category::Image => "Image".into(),
-            Category::Video => "Video".into(),
-            Category::Audio => "Audio".into(),
-            Category::Archive => "Archive".into(),
-            Category::Document => "Document".into(),
-            Category::Code => "Code".into(),
-            Category::Font => "Font".into(),
-            Category::Program => "Program".into(),
-            Category::Text => "Text".into(),
-            Category::Other if sub == "octet-stream" => "Unknown".into(),
+            Category::Image => t!("Image").into(),
+            Category::Video => t!("Video").into(),
+            Category::Audio => t!("Audio").into(),
+            Category::Archive => t!("Archive").into(),
+            Category::Document => t!("Document").into(),
+            Category::Code => t!("Code").into(),
+            Category::Font => t!("Font").into(),
+            Category::Program => t!("Program").into(),
+            Category::Text => t!("Text").into(),
+            Category::Other if sub == "octet-stream" => t!("Unknown").into(),
             Category::Other => sub.trim_start_matches("x-").to_string(),
         }
     }
@@ -197,8 +201,8 @@ pub fn list(location: &Location) -> Result<Vec<Entry>, String> {
     match location {
         Location::Dir(path) => {
             let read = std::fs::read_dir(path).map_err(|e| match e.kind() {
-                std::io::ErrorKind::PermissionDenied => "You do not have permission to open this folder".into(),
-                std::io::ErrorKind::NotFound => "This folder does not exist".into(),
+                std::io::ErrorKind::PermissionDenied => t!("You do not have permission to open this folder").into(),
+                std::io::ErrorKind::NotFound => t!("This folder does not exist").into(),
                 _ => e.to_string(),
             })?;
             Ok(read.flatten().filter_map(|e| Entry::read(e.path()).ok()).collect())
@@ -206,6 +210,15 @@ pub fn list(location: &Location) -> Result<Vec<Entry>, String> {
         Location::Trash => {
             let items = trash::os_limited::list().map_err(|e| e.to_string())?;
             Ok(items.into_iter().filter_map(trash_entry).collect())
+        }
+        Location::Recent => {
+            let own = crate::state::State::load(&crate::state::file()).recent;
+            let files = crate::state::recent_files(&own).into_iter().filter_map(|(path, time)| {
+                let entry = Entry::read(path).ok()?;
+                // Sorting by time shows what was opened last.
+                Some(Entry { mtime: time, ..entry })
+            });
+            Ok(files.collect())
         }
     }
 }
@@ -273,11 +286,91 @@ pub fn sort(entries: &mut [Arc<Entry>], by: Sort, descending: bool, folders_firs
     });
 }
 
-/// Walks the subfolders of `root` and reports matching entries in batches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    Image,
+    Video,
+    Audio,
+    Document,
+    Text,
+    Archive,
+}
+
+impl Kind {
+    pub const ALL: [Self; 7] =
+        [Self::Folder, Self::Image, Self::Video, Self::Audio, Self::Document, Self::Text, Self::Archive];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Folder => t!("Folders"),
+            Self::Image => t!("Images"),
+            Self::Video => t!("Videos"),
+            Self::Audio => t!("Music"),
+            Self::Document => t!("Documents"),
+            Self::Text => t!("Text and code"),
+            Self::Archive => t!("Archives"),
+        }
+    }
+}
+
+/// What a search looks for besides the name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Filter {
+    /// Looks into the files and not at their names.
+    pub contents: bool,
+    /// Looks into the folders below too.
+    pub deep: bool,
+    pub kind: Option<Kind>,
+    /// The smallest and the largest size.
+    pub size: Option<(u64, u64)>,
+    /// Changed within so many days.
+    pub days: Option<i64>,
+}
+
+impl Filter {
+    pub fn narrows(&self) -> bool {
+        self.kind.is_some() || self.size.is_some() || self.days.is_some()
+    }
+
+    pub fn fits(&self, entry: &Entry) -> bool {
+        let kind = self.kind.is_none_or(|kind| match kind {
+            Kind::Folder => entry.dir,
+            _ if entry.dir => false,
+            Kind::Image => category(entry.mime) == Category::Image,
+            Kind::Video => category(entry.mime) == Category::Video,
+            Kind::Audio => category(entry.mime) == Category::Audio,
+            Kind::Document => category(entry.mime) == Category::Document,
+            Kind::Text => matches!(category(entry.mime), Category::Text | Category::Code),
+            Kind::Archive => category(entry.mime) == Category::Archive,
+        });
+        let size = self.size.is_none_or(|(min, max)| !entry.dir && (min..=max).contains(&entry.size));
+        kind && size && self.days.is_none_or(|days| entry.mtime >= crate::state::now() - days * 86_400)
+    }
+}
+
+/// Whether a text file has `query`, which is in lower case, somewhere inside.
+fn contains(path: &Path, query: &str) -> bool {
+    use std::io::Read;
+    const MAX: u64 = 32 << 20;
+    let mut data = Vec::new();
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    if file.by_ref().take(8192).read_to_end(&mut data).is_err() || data.contains(&0) {
+        return false;
+    }
+    if file.take(MAX).read_to_end(&mut data).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&data).to_lowercase().contains(query)
+}
+
+/// Looks through `root`, and the folders below it when the filter is deep, and reports matches in batches.
+/// Names directly in `root` are left out, the file view filters those itself.
 /// Stops as soon as `current` no longer equals `generation`.
 pub fn search(
     root: &Path,
     query: &str,
+    filter: &Filter,
     hidden: bool,
     generation: u64,
     current: &AtomicU64,
@@ -290,29 +383,39 @@ pub fn search(
     let mut batch = Vec::new();
     let mut last = std::time::Instant::now();
     while let Some(dir) = queue.pop_front() {
-        if current.load(Atomic::Relaxed) != generation || total >= LIMIT {
-            break;
-        }
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
         for item in read.flatten() {
+            if current.load(Atomic::Relaxed) != generation || total >= LIMIT {
+                break;
+            }
             let name = item.file_name().to_string_lossy().to_string();
             if !hidden && name.starts_with('.') {
                 continue;
             }
-            if item.file_type().is_ok_and(|t| t.is_dir()) {
+            let kind = item.file_type().ok();
+            if filter.deep && kind.is_some_and(|t| t.is_dir()) {
                 queue.push_back(item.path());
             }
-            if dir != root
-                && name.to_lowercase().contains(&query)
+            let fits = if filter.contents {
+                kind.is_some_and(|t| t.is_file())
+            } else {
+                dir != root && name.to_lowercase().contains(&query)
+            };
+            if fits
                 && let Ok(entry) = Entry::read(item.path())
+                && filter.fits(&entry)
+                && (!filter.contents || contains(&entry.path, &query))
             {
                 batch.push(entry);
                 total += 1;
             }
+            if !batch.is_empty() && last.elapsed().as_millis() > 80 {
+                found(std::mem::take(&mut batch));
+                last = std::time::Instant::now();
+            }
         }
-        if !batch.is_empty() && last.elapsed().as_millis() > 80 {
-            found(std::mem::take(&mut batch));
-            last = std::time::Instant::now();
+        if current.load(Atomic::Relaxed) != generation || total >= LIMIT {
+            break;
         }
     }
     if current.load(Atomic::Relaxed) == generation {
@@ -321,17 +424,17 @@ pub fn search(
 }
 
 pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["bytes", "kB", "MB", "GB", "TB", "PB"];
+    let units = [t!("bytes"), t!("kB"), t!("MB"), t!("GB"), t!("TB"), t!("PB")];
     if bytes < 1000 {
-        return format!("{bytes} {}", if bytes == 1 { "byte" } else { UNITS[0] });
+        return format!("{bytes} {}", if bytes == 1 { t!("byte") } else { units[0] });
     }
     let mut size = bytes as f64;
     let mut unit = 0;
-    while size >= 999.95 && unit < UNITS.len() - 1 {
+    while size >= 999.95 && unit < units.len() - 1 {
         size /= 1000.0;
         unit += 1;
     }
-    format!("{size:.1} {}", UNITS[unit])
+    format!("{size:.1} {}", units[unit])
 }
 
 pub fn human_time(seconds: i64) -> String {
@@ -341,9 +444,14 @@ pub fn human_time(seconds: i64) -> String {
     };
     let today = Local::now().date_naive();
     match (today - time.date_naive()).num_days() {
-        0 => time.format("Today %H:%M").to_string(),
-        1 => time.format("Yesterday %H:%M").to_string(),
-        _ => time.format("%-d %b %Y").to_string(),
+        0 => t!("Today {}", time.format("%H:%M")),
+        1 => t!("Yesterday {}", time.format("%H:%M")),
+        _ => {
+            use chrono::Datelike;
+            let months = t!("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec");
+            let month = months.split(' ').nth(time.month0() as usize).unwrap_or_default();
+            format!("{} {month} {}", time.day(), time.year())
+        }
     }
 }
 
@@ -383,11 +491,23 @@ mod tests {
         for f in ["top-note", "a/Note1", "a/b/note2", ".git/note3"] {
             std::fs::write(dir.path().join(f), "").unwrap();
         }
-        let mut names = Vec::new();
-        search(dir.path(), "NOTE", false, 1, &AtomicU64::new(1), |batch| {
-            names.extend(batch.into_iter().map(|e| e.name));
-        });
-        names.sort();
-        assert_eq!(names, ["Note1", "note2"]);
+        std::fs::write(dir.path().join("a/b/text"), "Some NÖTE\n").unwrap();
+        std::fs::write(dir.path().join("plain"), "a nöte").unwrap();
+        std::fs::write(dir.path().join("binary"), b"n\xc3\xb6te\0").unwrap();
+        let find = |query: &str, filter: Filter| {
+            let mut names = Vec::new();
+            search(dir.path(), query, &filter, false, 1, &AtomicU64::new(1), |batch| {
+                names.extend(batch.into_iter().map(|e| e.name));
+            });
+            names.sort();
+            names
+        };
+        let deep = Filter { deep: true, ..Default::default() };
+        assert_eq!(find("NOTE", deep.clone()), ["Note1", "note2"]);
+        assert_eq!(find("Nöte", Filter { contents: true, ..deep.clone() }), ["plain", "text"]);
+        assert_eq!(find("nöte", Filter { contents: true, ..Default::default() }), ["plain"]);
+        assert_eq!(find("", Filter { kind: Some(Kind::Folder), ..deep.clone() }), ["b"]);
+        assert_eq!(find("", Filter { size: Some((5, 100)), ..deep.clone() }), ["text"]);
+        assert_eq!(find("", Filter { days: Some(1), ..deep }).len(), 4);
     }
 }

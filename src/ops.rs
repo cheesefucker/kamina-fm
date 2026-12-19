@@ -1,4 +1,7 @@
 use crate::archive::{self, Format};
+use crate::i18n::{Noun, count};
+use crate::places;
+use crate::t;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
@@ -20,14 +23,37 @@ pub enum Job {
     Purge(Vec<trash::TrashItem>),
     Extract { archives: Vec<PathBuf>, dest: PathBuf },
     Compress { items: Vec<PathBuf>, target: PathBuf, format: Format },
+    Rename(Vec<(PathBuf, PathBuf)>),
+    Link { items: Vec<PathBuf>, dest: PathBuf },
+    Write { target: PathBuf, data: Arc<Vec<u8>> },
     Undo(Undo),
 }
 
+/// A change that can be taken back. Taking it back gives the change that does it again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Undo {
     Moved(Vec<(PathBuf, PathBuf)>),
+    Renamed(Vec<(PathBuf, PathBuf)>),
     Trashed(Vec<PathBuf>),
     Created(Vec<PathBuf>),
+    /// The permissions a file had before.
+    Mode(PathBuf, u32),
+}
+
+/// Lets the interface stop or hold a running job.
+#[derive(Debug, Default)]
+pub struct Control {
+    pub cancel: AtomicBool,
+    pub pause: AtomicBool,
+}
+
+impl Control {
+    fn stopped(&self) -> bool {
+        while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.cancel.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +80,7 @@ pub enum Event {
 
 struct Run<'a> {
     id: u64,
-    cancel: Arc<AtomicBool>,
+    control: Arc<Control>,
     send: &'a dyn Fn(Event),
     done: u64,
     total: u64,
@@ -76,12 +102,9 @@ fn real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-fn plural(count: usize, what: &str) -> String {
-    if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") }
-}
-
-fn summary(verb: &str, count: usize) -> String {
-    if count == 0 { String::new() } else { format!("{verb} {}", plural(count, "item")) }
+/// The message with the number of items in it, or nothing when nothing was done.
+fn summary(number: usize, message: impl Fn(String) -> String) -> String {
+    if number == 0 { String::new() } else { message(count(number, Noun::Item)) }
 }
 
 /// A free name next to `path`: "a (copy).txt" or "a (2).txt".
@@ -92,8 +115,8 @@ pub fn free_name(path: &Path, copy: bool) -> PathBuf {
     let mut n = 1;
     loop {
         let candidate = match (copy, n) {
-            (true, 1) => format!("{stem} (copy){ext}"),
-            (true, n) => format!("{stem} (copy {n}){ext}"),
+            (true, 1) => format!("{stem} ({}){ext}", t!("copy")),
+            (true, n) => format!("{stem} ({} {n}){ext}", t!("copy")),
             (false, n) => format!("{stem} ({}){ext}", n + 1),
         };
         let candidate = path.with_file_name(candidate);
@@ -123,6 +146,75 @@ fn measure(path: &Path) -> u64 {
     fs::read_dir(path).map_or(0, |r| r.flatten().map(|e| measure(&e.path())).sum())
 }
 
+/// What copying will really take up: sparse files are smaller than they look.
+fn footprint(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if !meta.is_dir() {
+        return meta.len().min(meta.blocks() * 512);
+    }
+    fs::read_dir(path).map_or(0, |r| r.flatten().map(|e| footprint(&e.path())).sum())
+}
+
+/// Renames files that may take each other's names, like a to b and b to a.
+/// Returns what was renamed; a file that failed keeps its old name.
+fn rename_all(pairs: &[(PathBuf, PathBuf)], mut fail: impl FnMut(&Path, io::Error)) -> Vec<(PathBuf, PathBuf)> {
+    let mut done = Vec::new();
+    // Where each file is now, its old name and its new name.
+    let mut rest: Vec<_> = pairs.iter().map(|(from, to)| (from.clone(), from.clone(), to.clone())).collect();
+    rest.retain(|(_, from, to)| from != to);
+    while !rest.is_empty() {
+        let before = rest.len();
+        let mut failed = Vec::new();
+        rest.retain(|(now, from, to)| {
+            if exists(to) {
+                return true;
+            }
+            match fs::rename(now, to) {
+                Ok(()) => done.push((from.clone(), to.clone())),
+                Err(e) => failed.push((now.clone(), from.clone(), e)),
+            }
+            false
+        });
+        for (now, from, error) in failed {
+            if now != from && !exists(&from) {
+                let _ = fs::rename(&now, &from);
+            }
+            fail(&from, error);
+        }
+        if rest.len() < before {
+            continue;
+        }
+        // Everything left waits for a name. Stepping aside frees one, unless it belongs to another file.
+        let free = rest.iter().position(|(now, from, to)| {
+            let same = |a: &Path, b: &Path| {
+                let id = |p: &Path| fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()));
+                id(a) == id(b)
+            };
+            now == from && (same(now, to) || rest.iter().any(|(other, _, _)| other == to))
+        });
+        let aside = free.map(|at| {
+            let temp = rest[at].0.with_file_name(format!(".kamina-{}-r{at}.part", std::process::id()));
+            (at, temp)
+        });
+        match aside {
+            Some((at, temp)) if !exists(&temp) && fs::rename(&rest[at].0, &temp).is_ok() => rest[at].0 = temp,
+            _ => {
+                for (now, from, _) in rest.drain(..) {
+                    if now != from && !exists(&from) {
+                        let _ = fs::rename(&now, &from);
+                    }
+                    fail(&from, io::Error::from(io::ErrorKind::AlreadyExists));
+                }
+            }
+        }
+    }
+    done
+}
+
+fn swapped(pairs: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
+    pairs.into_iter().map(|(from, to)| (to, from)).collect()
+}
+
 /// Total size and number of files below `path`, for the properties dialog.
 pub fn folder_size(path: &Path) -> (u64, u64) {
     let Ok(meta) = fs::symlink_metadata(path) else { return (0, 0) };
@@ -136,7 +228,7 @@ pub fn folder_size(path: &Path) -> (u64, u64) {
 
 impl Run<'_> {
     fn check(&self) -> io::Result<()> {
-        if self.cancel.load(Ordering::Relaxed) { Err(cancelled()) } else { Ok(()) }
+        if self.control.stopped() { Err(cancelled()) } else { Ok(()) }
     }
 
     fn step(&mut self, bytes: u64, path: &Path) {
@@ -185,7 +277,7 @@ impl Run<'_> {
                     .set_accessed(meta.accessed()?);
                 let _ = target.set_times(times);
             } else {
-                return Err(io::Error::other("special files cannot be copied"));
+                return Err(io::Error::other(t!("special files cannot be copied")));
             }
             fs::rename(&temp, to)
         })();
@@ -203,13 +295,13 @@ impl Run<'_> {
         let target = fs::symlink_metadata(to).ok();
         if let Some(target) = &target {
             if target.dev() == meta.dev() && target.ino() == meta.ino() {
-                return Err(io::Error::other("the source and the target are the same file"));
+                return Err(io::Error::other(t!("the source and the target are the same file")));
             }
             if !replace {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             if target.is_dir() != meta.is_dir() {
-                return Err(io::Error::other("a file and a folder cannot replace each other"));
+                return Err(io::Error::other(t!("a file and a folder cannot replace each other")));
             }
         }
         if moving && (target.is_none() || !meta.is_dir()) {
@@ -276,18 +368,36 @@ impl Run<'_> {
                 return (pairs, fresh);
             }
         };
+        let device = fs::metadata(&real_dest).map(|m| m.dev()).ok();
+        let same_device = |p: &PathBuf| fs::symlink_metadata(p).map(|m| m.dev()).ok() == device;
         if !moving {
             self.total = items.iter().map(|p| measure(p)).sum();
+        } else if !items.iter().all(same_device) {
+            self.total = items.iter().filter(|p| !same_device(p)).map(|p| measure(p)).sum();
+        }
+        // Some file systems copy within a drive without using more space.
+        let shared = places::shares_blocks(&real_dest);
+        let needed: u64 =
+            items.iter().filter(|p| !same_device(p) || !(moving || shared)).map(|p| footprint(p)).sum();
+        if let Some(space) = places::space(&real_dest)
+            && needed > space.free
+        {
+            self.errors.push(t!(
+                "Not enough free space: {} needed, {} available",
+                crate::entry::human_size(needed),
+                crate::entry::human_size(space.free)
+            ));
+            return (pairs, fresh);
         }
         for (index, item) in items.iter().enumerate() {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.control.stopped() {
                 break;
             }
             let Some(name) = item.file_name() else { continue };
             if real_dir(item)
                 && fs::canonicalize(item).is_ok_and(|real| real_dest.starts_with(real))
             {
-                self.fail(item, io::Error::other("a folder cannot be placed into itself"));
+                self.fail(item, io::Error::other(t!("a folder cannot be placed into itself")));
                 continue;
             }
             let mut to = dest.join(name);
@@ -341,7 +451,7 @@ impl Run<'_> {
     }
 
     fn stopped(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.control.stopped()
     }
 
     fn tick(&mut self, bytes: u64, path: &Path) -> io::Result<()> {
@@ -435,7 +545,7 @@ impl Run<'_> {
 fn settle(archive: &Path, temp: &Path, dest: &Path) -> io::Result<PathBuf> {
     let items: Vec<_> = fs::read_dir(temp)?.collect::<Result<_, _>>()?;
     let (from, name) = match items.as_slice() {
-        [] => return Err(io::Error::other("the archive is empty")),
+        [] => return Err(io::Error::other(t!("the archive is empty"))),
         [one] => (one.path(), one.file_name()),
         _ => {
             let name = archive.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -450,37 +560,37 @@ fn settle(archive: &Path, temp: &Path, dest: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
-pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
+pub fn run(id: u64, job: Job, control: Arc<Control>, send: &dyn Fn(Event)) {
     let mut run =
-        Run { id, cancel, send, done: 0, total: 0, last: Instant::now(), errors: Vec::new() };
+        Run { id, control, send, done: 0, total: 0, last: Instant::now(), errors: Vec::new() };
     let mut select = Vec::new();
     let (message, undo) = match job {
         Job::Copy { items, dest } => {
             let (pairs, fresh) = run.into_folder(&items, &dest, false);
             select = pairs.iter().map(|p| p.1.clone()).collect();
             let undo = (!fresh.is_empty()).then_some(Undo::Created(fresh));
-            (summary("Copied", pairs.len()), undo)
+            (summary(pairs.len(), |n| t!("Copied {}", n)), undo)
         }
         Job::Move { items, dest } => {
             let (pairs, fresh) = run.into_folder(&items, &dest, true);
             select = pairs.iter().map(|p| p.1.clone()).collect();
             let back: Vec<_> = pairs.iter().filter(|p| fresh.contains(&p.1)).cloned().collect();
             let undo = (!back.is_empty()).then_some(Undo::Moved(back));
-            (summary("Moved", pairs.len()), undo)
+            (summary(pairs.len(), |n| t!("Moved {}", n)), undo)
         }
         Job::Trash(paths) => {
             let ok = run.each(&paths, |p| trash::delete(p).map_err(|e| trash_error(&e)));
-            let message = summary("Moved to trash:", ok.len());
+            let message = summary(ok.len(), |n| t!("Moved to trash: {}", n));
             (message, (!ok.is_empty()).then_some(Undo::Trashed(ok)))
         }
         Job::Delete(paths) => {
             let ok = run.each(&paths, |p| remove(p).map_err(|e| e.to_string()));
-            (summary("Deleted", ok.len()), None)
+            (summary(ok.len(), |n| t!("Deleted {}", n)), None)
         }
         Job::Restore(items) => {
-            let count = items.len();
+            let number = items.len();
             let message = match trash::os_limited::restore_all(items) {
-                Ok(()) => format!("Restored {}", plural(count, "item")),
+                Ok(()) => t!("Restored {}", count(number, Noun::Item)),
                 Err(e) => {
                     run.errors.push(trash_error(&e));
                     String::new()
@@ -489,11 +599,11 @@ pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
             (message, None)
         }
         Job::Purge(items) => {
-            let count = items.len();
+            let number = items.len();
             if let Err(e) = trash::os_limited::purge_all(items) {
                 run.errors.push(trash_error(&e));
             }
-            (format!("Deleted {}", plural(count, "item")), None)
+            (t!("Deleted {}", count(number, Noun::Item)), None)
         }
         Job::Extract { archives, dest } => {
             run.total = archives.iter().map(|a| archive::work(a)).sum();
@@ -511,14 +621,14 @@ pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
                 }
             }
             let message =
-                if select.is_empty() { String::new() } else { format!("Extracted {}", plural(select.len(), "archive")) };
+                if select.is_empty() { String::new() } else { t!("Extracted {}", count(select.len(), Noun::Archive)) };
             (message, (!select.is_empty()).then(|| Undo::Created(select.clone())))
         }
         Job::Compress { items, target, format } => match run.compress(&items, &target, format) {
             Ok(Some(made)) => {
                 let name = made.file_name().unwrap_or_default().to_string_lossy().to_string();
                 select.push(made.clone());
-                (format!("Created {name}"), Some(Undo::Created(vec![made])))
+                (t!("Created {}", name), Some(Undo::Created(vec![made])))
             }
             Ok(None) => (String::new(), None),
             Err(e) => {
@@ -526,32 +636,98 @@ pub fn run(id: u64, job: Job, cancel: Arc<AtomicBool>, send: &dyn Fn(Event)) {
                 (String::new(), None)
             }
         },
+        Job::Rename(pairs) => {
+            let done = rename_all(&pairs, |path, e| run.fail(path, e));
+            select = done.iter().map(|p| p.1.clone()).collect();
+            (summary(done.len(), |n| t!("Renamed {}", n)), (!done.is_empty()).then_some(Undo::Renamed(done)))
+        }
+        Job::Link { items, dest } => {
+            for item in &items {
+                let name = item.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let mut target = dest.join(if item.parent() == Some(&dest) { t!("Link to {}", name) } else { name });
+                if exists(&target) {
+                    target = free_name(&target, false);
+                }
+                match std::os::unix::fs::symlink(item, &target) {
+                    Ok(()) => select.push(target),
+                    Err(e) => run.fail(item, e),
+                }
+            }
+            let message = summary(select.len(), |n| t!("Linked {}", n));
+            (message, (!select.is_empty()).then(|| Undo::Created(select.clone())))
+        }
+        Job::Write { target, data } => {
+            let target = if exists(&target) { free_name(&target, false) } else { target };
+            let written = fs::File::create_new(&target).and_then(|mut f| io::Write::write_all(&mut f, &data));
+            match written {
+                Ok(()) => {
+                    let name = target.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    select.push(target.clone());
+                    (t!("Created {}", name), Some(Undo::Created(vec![target])))
+                }
+                Err(e) => {
+                    run.fail(&target, e);
+                    (String::new(), None)
+                }
+            }
+        }
         Job::Undo(undo) => {
-            match undo {
+            let again = match undo {
                 Undo::Moved(pairs) => {
-                    for (from, to) in pairs.iter().rev() {
-                        match run.transfer(to, from, true, false) {
-                            Ok(_) => select.push(from.clone()),
-                            Err(e) => run.fail(to, e),
+                    let mut back = Vec::new();
+                    for (from, to) in pairs.into_iter().rev() {
+                        match run.transfer(&to, &from, true, false) {
+                            Ok(_) => {
+                                select.push(from.clone());
+                                back.push((to, from));
+                            }
+                            Err(e) => run.fail(&to, e),
+                        }
+                    }
+                    (!back.is_empty()).then_some(Undo::Moved(back))
+                }
+                Undo::Renamed(pairs) => {
+                    let done = rename_all(&swapped(pairs), |path, e| run.fail(path, e));
+                    select = done.iter().map(|p| p.1.clone()).collect();
+                    (!done.is_empty()).then_some(Undo::Renamed(done))
+                }
+                Undo::Created(paths) => {
+                    let ok = run.each(&paths, |p| trash::delete(p).map_err(|e| trash_error(&e)));
+                    (!ok.is_empty()).then_some(Undo::Trashed(ok))
+                }
+                Undo::Trashed(paths) => {
+                    let restored =
+                        latest_trashed(&paths).and_then(|items| trash::os_limited::restore_all(items));
+                    match restored {
+                        Ok(()) => {
+                            select.clone_from(&paths);
+                            Some(Undo::Created(paths))
+                        }
+                        Err(e) => {
+                            run.errors.push(trash_error(&e));
+                            None
                         }
                     }
                 }
-                Undo::Created(paths) => {
-                    run.each(&paths, |p| trash::delete(p).map_err(|e| trash_error(&e)));
-                }
-                Undo::Trashed(paths) => match latest_trashed(&paths) {
-                    Ok(items) => match trash::os_limited::restore_all(items) {
-                        Ok(()) => select = paths,
-                        Err(e) => run.errors.push(trash_error(&e)),
-                    },
-                    Err(e) => run.errors.push(trash_error(&e)),
+                Undo::Mode(path, mode) => match set_mode(&path, mode) {
+                    Ok(old) => Some(Undo::Mode(path, old)),
+                    Err(e) => {
+                        run.fail(&path, e);
+                        None
+                    }
                 },
-            }
-            let message = if run.errors.is_empty() { "Undone" } else { "" };
-            (message.to_string(), None)
+            };
+            (String::new(), again)
         }
     };
     send(Event::Done { id, message, undo, errors: run.errors, select });
+}
+
+/// Changes the permissions and returns the old ones.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
+    let old = fs::metadata(path)?.mode() & 0o7777;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(old)
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -561,10 +737,10 @@ fn remove(path: &Path) -> io::Result<()> {
 fn trash_error(error: &trash::Error) -> String {
     match error {
         trash::Error::RestoreCollision { path, .. } => {
-            format!("{} already exists", path.display())
+            t!("{} already exists", path.display())
         }
         trash::Error::Unknown { description } => description.clone(),
-        trash::Error::CouldNotAccess { target } => format!("no access to {target}"),
+        trash::Error::CouldNotAccess { target } => t!("no access to {}", target),
         other => other.to_string(),
     }
 }
@@ -750,7 +926,7 @@ mod tests {
         let target = dir.path().join("big.tar.gz");
         let items = vec![dir.path().join("big")];
         go(Job::Compress { items: items.clone(), target: target.clone(), format: Format::TarGz }, Answer::Skip);
-        let cancel = Arc::new(AtomicBool::new(true));
+        let cancel = Arc::new(Control { cancel: true.into(), ..Default::default() });
         let quiet = |event| {
             if let Event::Done { undo, errors, .. } = event {
                 assert!(undo.is_none() && errors.is_empty(), "{errors:?}");
@@ -758,8 +934,72 @@ mod tests {
         };
         let again = dir.path().join("x.tar.gz");
         run(2, Job::Compress { items, target: again, format: Format::TarGz }, cancel.clone(), &quiet);
-        let mut run = Run { id: 3, cancel, send: &quiet, done: 0, total: 0, last: Instant::now(), errors: vec![] };
+        let mut run = Run { id: 3, control: cancel, send: &quiet, done: 0, total: 0, last: Instant::now(), errors: vec![] };
         assert!(run.extract(&target, dir.path()).unwrap().is_none());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn names_can_be_swapped() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let names = ["a", "b", "c", "d"];
+        for name in names {
+            fs::write(at(name), name).unwrap();
+        }
+        fs::write(at("taken"), "taken").unwrap();
+        let pairs = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (at(a), at(b))).collect::<Vec<_>>();
+        let out = go(Job::Rename(pairs(&[("a", "b"), ("b", "c"), ("c", "a"), ("d", "taken")])), Answer::Cancel);
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+        let contents = || ["a", "b", "c", "d", "taken"].map(|n| read(at(n)));
+        assert_eq!(contents(), ["c", "a", "b", "d", "taken"]);
+        let back = go(Job::Undo(out.undo.unwrap()), Answer::Cancel);
+        assert_eq!(contents(), ["a", "b", "c", "d", "taken"]);
+        go(Job::Undo(back.undo.unwrap()), Answer::Cancel);
+        assert_eq!(contents(), ["c", "a", "b", "d", "taken"]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn undone_moves_can_be_done_again() {
+        let (_dir, a, b) = setup();
+        let items = vec![a.join("one.txt"), a.join("sub")];
+        let out = go(Job::Move { items, dest: b.clone() }, Answer::Cancel);
+        let back = go(Job::Undo(out.undo.unwrap()), Answer::Cancel);
+        assert!(a.join("one.txt").exists() && a.join("sub/deep").exists());
+        let again = go(Job::Undo(back.undo.unwrap()), Answer::Cancel);
+        assert!(b.join("one.txt").exists() && b.join("sub/deep").exists() && !a.join("sub").exists());
+        go(Job::Undo(again.undo.unwrap()), Answer::Cancel);
+        assert!(a.join("one.txt").exists() && !b.join("sub").exists());
+    }
+
+    #[test]
+    fn links_and_modes() {
+        let (_dir, a, b) = setup();
+        let items = vec![a.join("one.txt")];
+        go(Job::Link { items: items.clone(), dest: a.clone() }, Answer::Cancel);
+        go(Job::Link { items, dest: b.clone() }, Answer::Cancel);
+        assert_eq!(read(a.join("Link to one.txt")), "one");
+        assert_eq!(fs::read_link(b.join("one.txt")).unwrap(), a.join("one.txt"));
+        let old = set_mode(&a.join("one.txt"), 0o700).unwrap();
+        let out = go(Job::Undo(Undo::Mode(a.join("one.txt"), old)), Answer::Cancel);
+        assert_eq!(out.undo, Some(Undo::Mode(a.join("one.txt"), 0o700)));
+        assert_eq!(fs::metadata(a.join("one.txt")).unwrap().mode() & 0o7777, old);
+    }
+
+    #[test]
+    fn pausing_holds_a_copy() {
+        let (_dir, a, b) = setup();
+        let control = Arc::new(Control { pause: true.into(), ..Default::default() });
+        let job = Job::Copy { items: vec![a.join("one.txt")], dest: b.clone() };
+        let thread = std::thread::spawn({
+            let control = control.clone();
+            move || run(1, job, control, &|_| {})
+        });
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(!b.join("one.txt").exists());
+        control.pause.store(false, Ordering::Relaxed);
+        thread.join().unwrap();
+        assert_eq!(read(b.join("one.txt")), "one");
     }
 }

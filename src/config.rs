@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ pub struct Config {
     pub theme: String,
     pub icon_theme: String,
     pub terminal: String,
+    pub language: String,
     pub animations: bool,
     pub window: Window,
     pub font: Font,
@@ -28,6 +29,7 @@ pub struct Window {
     pub sidebar_opacity: f32,
     pub decorations: AutoBool,
     pub renderer: String,
+    pub restore_tabs: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -45,14 +47,14 @@ pub struct Font {
     pub size: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Grid,
     List,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {
     Name,
@@ -73,6 +75,7 @@ pub struct View {
     pub thumbnails: bool,
     pub single_click: bool,
     pub recursive_search: bool,
+    pub git: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -111,6 +114,7 @@ impl Default for Config {
             theme: "adwaita-dark".into(),
             icon_theme: "kamina".into(),
             terminal: "auto".into(),
+            language: "auto".into(),
             animations: true,
             window: Window::default(),
             font: Font::default(),
@@ -131,6 +135,7 @@ impl Default for Window {
             sidebar_opacity: 1.0,
             decorations: AutoBool::Auto(serde::de::IgnoredAny),
             renderer: "auto".into(),
+            restore_tabs: false,
         }
     }
 }
@@ -153,6 +158,7 @@ impl Default for View {
             thumbnails: true,
             single_click: false,
             recursive_search: false,
+            git: true,
         }
     }
 }

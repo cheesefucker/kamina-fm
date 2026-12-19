@@ -12,7 +12,7 @@ clipboard_wayland = "0.2"
 resvg = { version = "0.45", default-features = false }
 iced_wgpu = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-tokio = { version = "1", features = ["rt", "time", "sync"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "macros"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 serde_json = "1"
@@ -24,6 +24,8 @@ wl-clipboard-rs = "0.9"
 md5 = "0.8"
 png = "0.18"
 libc = "0.2"
+x11rb = "0.13"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 zip = { version = "8", default-features = false, features = ["deflate", "aes-crypto"] }
 tar = "0.4.47"
 flate2 = "1.1.11"
@@ -56,10 +58,12 @@ opt-level = 2
 maintainer = "Kamina"
 section = "utils"
 depends = "$auto, libwayland-client0, libxkbcommon0, fontconfig, xdg-utils"
-recommends = "libvulkan1, mesa-vulkan-drivers, libarchive-tools, udisks2"
+recommends = "libvulkan1, mesa-vulkan-drivers, libarchive-tools, udisks2, gvfs-backends, gvfs-fuse, poppler-utils, git"
 extended-description = "A file manager for Linux with tabs, 37 color themes, background opacity, configurable shortcuts, archives and touchpad gestures."
 assets = [
     ["target/release/kamina", "usr/bin/", "755"],
     ["packaging/linux/kamina.desktop", "usr/share/applications/", "644"],
+    ["packaging/linux/kamina.portal", "usr/share/xdg-desktop-portal/portals/", "644"],
+    ["packaging/linux/*.service", "usr/share/dbus-1/services/", "644"],
     ["assets/kamina.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
 ]

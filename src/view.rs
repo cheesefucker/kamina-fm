@@ -1,18 +1,23 @@
 use crate::app::{
-    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, GAP, HEADER, LIST_HEAD, Menu, MenuItem, Message, PATH_INPUT,
-    SEARCH_INPUT, Spot, TABS, Toast,
+    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, FILTERS, Field, FilterPart, GAP, HEADER, Item, LIST_HEAD,
+    Menu, MenuItem, Message, PATH_INPUT, SEARCH_INPUT, Spot, TABS, Toast,
 };
 use crate::archive::Format;
 use crate::config::{Mode, Sort};
-use crate::entry::{Entry, Location, human_size, human_time};
+use crate::entry::{Entry, Filter, Location, human_size, human_time};
 use crate::frame::{fillet, frame};
 use crate::geometry::{Geometry, PAD};
+use crate::git::Status;
 use crate::hit::{Pointer, hit};
+use crate::i18n::{Noun, count, tr};
 use crate::icons::{Icon, symbol};
 use crate::keys::{ACTIONS, Action, Target};
 use crate::motion::{Motion, motion};
 use crate::ops::Answer;
-use crate::places;
+use crate::places::{self, Drive, Kind, Refused, Space};
+use crate::preview::{Content, Token};
+use crate::rename::{Pattern, Problem};
+use crate::t;
 use crate::theme::{Palette, alpha, mix};
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self as core_text, Paragraph as _};
@@ -303,10 +308,16 @@ pub fn view(app: &App) -> El<'_> {
     if app.tab().location == Location::Trash {
         main = main.push(banner(app));
     }
+    if app.tab().search.is_some() {
+        main = main.push(filters(app));
+    }
     if app.tab().mode == Mode::List {
         main = main.push(list_head(app));
     }
     main = main.push(stack![swipe_hint(app), pane(app), drop_frame(app), status(app)].width(Length::Fill).height(Length::Fill));
+    if app.chooser.is_some() {
+        main = main.push(chooser(app));
+    }
     let content = container(main).width(Length::Fill).height(Length::Fill).padding(Padding {
         top: 0.0,
         right: GAP,
@@ -315,7 +326,7 @@ pub fn view(app: &App) -> El<'_> {
     });
     let top = HEADER + if app.tabs.len() > 1 { TABS } else { 0.0 };
     let frame = frame(
-        Padding { top, right: GAP, bottom: GAP, left: app.sidebar_width() + GAP },
+        Padding { top, right: GAP, bottom: GAP + app.foot(), left: app.sidebar_width() + GAP },
         LARGE,
         alpha(p.background, app.config.window.opacity),
         alpha(p.sidebar, app.config.window.sidebar_opacity),
@@ -419,7 +430,7 @@ fn bar_box<'a>(p: &Palette, content: impl Into<El<'a>>) -> El<'a> {
 fn search_bar(app: &App) -> El<'_> {
     let p = &app.palette;
     let title = app.tab().location.title();
-    let placeholder = format!("Search in {title}");
+    let placeholder = if app.tab().filter.contents { t!("Search inside the files of {}", title) } else { t!("Search in {}", title) };
     bar_box(
         p,
         row![
@@ -447,7 +458,7 @@ fn path_bar(app: &App) -> El<'_> {
     let p = &app.palette;
     let size = app.config.font.size;
     if let Some(edit) = &app.path_edit {
-        return text_input("Type a path", &edit.text)
+        return text_input(t!("Type a path"), &edit.text)
             .id(PATH_INPUT)
             .on_input(Message::PathEdit)
             .on_submit(Message::PathSubmit)
@@ -460,7 +471,8 @@ fn path_bar(app: &App) -> El<'_> {
     }
     let edit = Message::Act(Action::Location);
     let Some(path) = app.tab().location.path() else {
-        let content = row![shape("trash", 20.0, p.text, true), text("Trash").size(size).font(bold())]
+        let icon = if app.tab().location == Location::Trash { "trash" } else { "history" };
+        let content = row![shape(icon, 20.0, p.text, true), text(app.tab().location.title()).size(size).font(bold())]
             .spacing(8)
             .align_y(Alignment::Center);
         return bar_box(p, container(content).padding([0, 14]));
@@ -561,9 +573,9 @@ fn banner(app: &App) -> El<'_> {
     let restore = (!app.tab().selected.is_empty()).then_some(Message::Restore);
     let empty = (!app.tab().entries.is_empty()).then_some(Message::Act(Action::EmptyTrash));
     let content = row![
-        text("Items in the trash can be restored").size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
-        button(text("Restore").size(size)).padding([8, 18]).style(flat(p, restore.is_some(), FULL)).on_press_maybe(restore),
-        button(text("Empty Trash…").size(size)).padding([8, 18]).style(filled(p.danger, p.background)).on_press_maybe(empty),
+        text(t!("Items in the trash can be restored")).size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
+        button(text(t!("Restore")).size(size)).padding([8, 18]).style(flat(p, restore.is_some(), FULL)).on_press_maybe(restore),
+        button(text(t!("Empty Trash…")).size(size)).padding([8, 18]).style(filled(p.danger, p.background)).on_press_maybe(empty),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -572,6 +584,100 @@ fn banner(app: &App) -> El<'_> {
         .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 20.0 })
         .align_y(Alignment::Center)
         .into()
+}
+
+/// Narrows a search down by place, type, size and date.
+fn filters(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size - 1.0;
+    let filter = &app.tab().filter;
+    let chip = |label: &str, on: bool, menu: bool| {
+        let color = if on { p.on_selection() } else { p.text };
+        let mut content = row![text(label.to_string()).size(size).color(color).wrapping(text::Wrapping::None)]
+            .spacing(3)
+            .align_y(Alignment::Center);
+        if menu {
+            content = content.push(sym("down", 16.0, color));
+        }
+        button(content).padding([6, 13]).style(move |theme, status| flat(p, on, FULL)(theme, status))
+    };
+    let switch = |label: &str, on: bool, next: Filter| -> El<'_> {
+        chip(label, on, false).on_press(Message::Filter(next)).into()
+    };
+    let choice = |label: &str, on: bool, part: FilterPart| -> El<'_> {
+        let chip = chip(label, on, true).on_press(Message::Nothing);
+        hit(chip, move |pointer| match pointer {
+            Pointer::Press { button: mouse::Button::Left, window, at, .. } => {
+                Some(Message::FilterMenu(part, Point::new(window.x - at.x, window.y - at.y + 34.0)))
+            }
+            _ => None,
+        })
+    };
+    let kind = filter.kind.map_or(t!("Any type"), |k| k.title());
+    let sizes = app::sizes();
+    let bytes = filter.size.and_then(|s| sizes.iter().find(|o| o.1 == s)).map_or(t!("Any size"), |o| o.0);
+    let periods = app::periods();
+    let days = filter.days.and_then(|d| periods.iter().find(|o| o.1 == d)).map_or(t!("Any time"), |o| o.0);
+    let mut bar = row![].spacing(6).align_y(Alignment::Center);
+    if app.tab().location.path().is_some() {
+        bar = bar
+            .push(switch(t!("Names"), !filter.contents, Filter { contents: false, ..filter.clone() }))
+            .push(switch(t!("Contents"), filter.contents, Filter { contents: true, ..filter.clone() }))
+            .push(container(space()).width(1).height(20).style(tinted(p.border(), 0.0)))
+            .push(switch(t!("Subfolders"), filter.deep, Filter { deep: !filter.deep, ..filter.clone() }));
+    }
+    bar = bar
+        .push(choice(kind, filter.kind.is_some(), FilterPart::Kind))
+        .push(choice(bytes, filter.size.is_some(), FilterPart::Size))
+        .push(choice(days, filter.days.is_some(), FilterPart::Date));
+    let bar = scrollable(bar).direction(scrollable::Direction::Horizontal(
+        scrollable::Scrollbar::new().width(0).scroller_width(0),
+    ));
+    container(bar).height(FILTERS).padding([0, PAD as u16]).align_y(Alignment::Center).into()
+}
+
+/// Below the files while they are chosen for another program.
+fn chooser(app: &App) -> El<'_> {
+    let Some(chooser) = &app.chooser else { return space().into() };
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let mut bar = row![].spacing(8).align_y(Alignment::Center);
+    if chooser.request.save {
+        bar = bar.push(
+            text_input(t!("Name"), &chooser.name)
+                .id(app::NAME_INPUT)
+                .on_input(Message::ChooserName)
+                .on_submit(Message::Chosen)
+                .size(size)
+                .padding([8, 16])
+                .width(Length::Fill)
+                .style(input(p, true)),
+        );
+    } else {
+        bar = bar.push(space().width(Length::Fill));
+    }
+    if let Some((label, _)) = chooser.request.filters.get(chooser.filter) {
+        let content = row![text(shorten(label, 170.0, size)).size(size), sym("down", 18.0, p.text)].spacing(4);
+        let filter = button(content.align_y(Alignment::Center)).padding([9, 16]).style(soft(p)).on_press(Message::Nothing);
+        let rows = chooser.request.filters.len() as f32;
+        let height = rows * (app.line() * 1.8).round() + 20.0;
+        bar = bar.push(hit(filter, move |pointer| match pointer {
+            Pointer::Press { button: mouse::Button::Left, window, at, .. } => {
+                Some(Message::ChooserFilters(Point::new(window.x - at.x, window.y - at.y - height)))
+            }
+            _ => None,
+        }));
+    }
+    let ready = !chooser.request.save || !chooser.name.trim().is_empty();
+    bar = bar
+        .push(button(text(t!("Cancel")).size(size)).padding([9, 20]).style(soft(p)).on_press(Message::Act(Action::Quit)))
+        .push(
+            button(text(chooser.accept()).size(size).font(bold()))
+                .padding([9, 22])
+                .style(filled(p.accent, p.on_accent))
+                .on_press_maybe(ready.then_some(Message::Chosen)),
+        );
+    container(bar).height(app.foot()).padding(Padding { top: GAP, ..Padding::ZERO }).align_y(Alignment::Center).into()
 }
 
 struct Columns {
@@ -585,9 +691,9 @@ fn columns(app: &App) -> Columns {
     let size = app.config.font.size - 1.0;
     let fit = |sample: &str| text_width(sample, size) + 28.0;
     Columns {
-        size: if width > 420.0 { fit("999.9 bytes") } else { 0.0 },
-        kind: if width > 720.0 { fit("Document") } else { 0.0 },
-        modified: if width > 560.0 { fit("Yesterday 00:00") } else { 0.0 },
+        size: if width > 420.0 { fit("999.9 bytes").max(fit(t!("Size"))) } else { 0.0 },
+        kind: if width > 720.0 { [t!("Document"), t!("Image"), t!("Archive"), t!("Program")].map(fit).into_iter().fold(0.0, f32::max) } else { 0.0 },
+        modified: if width > 560.0 { fit(&t!("Yesterday {}", "00:00")).max(fit(&t!("Today {}", "00:00"))).max(fit(t!("Modified"))) } else { 0.0 },
     }
 }
 
@@ -604,11 +710,11 @@ fn list_head(app: &App) -> El<'_> {
         }
         button(content).padding([6, 10]).width(width).style(flat(p, false, FULL)).on_press(Message::SortBy(sort))
     };
-    let mut bar = row![head("Name", Sort::Name, Length::Fill)];
+    let mut bar = row![head(t!("Name"), Sort::Name, Length::Fill)];
     for (label, sort, width) in [
-        ("Size", Sort::Size, widths.size),
-        ("Type", Sort::Type, widths.kind),
-        ("Modified", Sort::Modified, widths.modified),
+        (t!("Size"), Sort::Size, widths.size),
+        (t!("Type"), Sort::Type, widths.kind),
+        (t!("Modified"), Sort::Modified, widths.modified),
     ] {
         if width > 0.0 {
             bar = bar.push(head(label, sort, Length::Fixed(width)));
@@ -621,18 +727,20 @@ fn pane(app: &App) -> El<'_> {
     let tab = app.tab();
     let geo = app.geometry();
     let content: El<'_> = if let Some(error) = &tab.error {
-        empty(app, if error.contains("permission") { "lock" } else { "warning" }, error)
+        empty(app, if error == t!("You do not have permission to open this folder") { "lock" } else { "warning" }, error)
     } else if tab.shown.is_empty() {
         let (icon, label) = if tab.searching {
-            ("search", "Searching…")
+            ("search", t!("Searching…"))
         } else if tab.search.is_some() {
-            ("search", "Nothing found")
+            ("search", t!("Nothing found"))
         } else if tab.loading {
-            ("folder", "Loading…")
+            ("folder", t!("Loading…"))
         } else if tab.location == Location::Trash {
-            ("trash", "Trash is empty")
+            ("trash", t!("Trash is empty"))
+        } else if tab.location == Location::Recent {
+            ("history", t!("Files you open will appear here"))
         } else {
-            ("folder", "Folder is empty")
+            ("folder", t!("Folder is empty"))
         };
         empty(app, icon, label)
     } else {
@@ -731,17 +839,31 @@ fn picture<'a>(app: &App, entry: &Entry, size: f32) -> El<'a> {
         (None, Icon::Image(handle)) => image(handle).width(size).height(size).opacity(opacity).into(),
     };
     let framed = center(art).width(size).height(size).padding(0);
+    let mut layers = stack![framed];
+    if let Some(status) = app.marks.get(&entry.path) {
+        let (letter, color) = mark(&app.palette, *status);
+        let badge_size = (size * 0.28).clamp(13.0, 20.0);
+        let letter = text(letter).size(badge_size * 0.68).font(bold()).color(app.palette.background);
+        let badge = container(letter).center(badge_size).style(tinted(color, FULL));
+        layers = layers.push(container(badge).width(size).height(size));
+    }
     if entry.link {
         let p = &app.palette;
         let badge_size = (size * 0.3).clamp(10.0, 24.0);
         let badge = container(sym("link", badge_size * 0.7, p.text)).center(badge_size).style(tinted(p.surface, FULL));
-        stack![
-            framed,
-            container(badge).width(size).height(size).align_x(Alignment::End).align_y(Alignment::End)
-        ]
-        .into()
-    } else {
-        framed.into()
+        layers = layers
+            .push(container(badge).width(size).height(size).align_x(Alignment::End).align_y(Alignment::End));
+    }
+    layers.into()
+}
+
+/// The letter and the color of a file that Git sees as changed.
+fn mark(p: &Palette, status: Status) -> (&'static str, Color) {
+    match status {
+        Status::New => ("+", p.accent),
+        Status::Staged => ("✓", p.accent),
+        Status::Modified => ("M", p.folder),
+        Status::Conflict => ("!", p.danger),
     }
 }
 
@@ -828,17 +950,19 @@ fn place<'a>(
     icon: &'static str,
     name: &str,
     location: Location,
-    device: Option<(String, bool)>,
+    drive: Option<&Drive>,
+    space: Option<Space>,
 ) -> El<'a> {
     let p = &app.palette;
     let size = app.config.font.size;
-    let unmounted = device.as_ref().is_some_and(|d| !d.1);
+    let unmounted = drive.is_some_and(|d| d.mount.is_none());
     let active = app.tab().location == location && !unmounted;
     let spot = match &location {
-        Location::Dir(path) => Spot::Dir(path.clone()),
-        Location::Trash => Spot::Trash,
+        Location::Dir(path) => Some(Spot::Dir(path.clone())),
+        Location::Trash => Some(Spot::Trash),
+        Location::Recent => None,
     };
-    let target = app.over.as_ref() == Some(&spot) && matches!(app.drag, Drag::Items { .. });
+    let target = spot.is_some() && app.over == spot && matches!(app.drag, Drag::Items { .. });
     let color = if unmounted {
         p.muted
     } else if active {
@@ -846,18 +970,28 @@ fn place<'a>(
     } else {
         p.text
     };
-    let room = app.config.sidebar.width - if device.is_some() { 112.0 } else { 84.0 };
-    let mut content = row![
-        shape(icon, 21.0, color, active),
-        text(shorten(name, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None)
-    ]
+    let room = app.config.sidebar.width - if drive.is_some() { 112.0 } else { 84.0 };
+    let mut label = column![text(shorten(name, room, size)).size(size).color(color).wrapping(text::Wrapping::None)]
+        .spacing(4)
+        .width(Length::Fill);
+    if let Some(space) = space {
+        let used = space.used();
+        let full = if used > 0.92 { p.danger } else if active { p.on_selection() } else { p.accent };
+        let rail = if active { alpha(p.on_selection(), 0.25) } else { p.pressed() };
+        let bar = progress_bar(0.0..=1.0, used).girth(4).style(move |_| progress_bar::Style {
+            background: rail.into(),
+            bar: full.into(),
+            border: border::rounded(FULL),
+        });
+        let right = if drive.is_some() { 0.0 } else { 10.0 };
+        label = label.push(container(bar).padding(Padding { right, ..Padding::ZERO }));
+    }
+    let mut content = row![shape(icon, 21.0, color, active), label]
     .spacing(12)
     .height(Length::Fill)
     .align_y(Alignment::Center);
-    if let Some((device, true)) = &device {
-        content = content.push(
-            tool(p, "eject", 28.0, Message::Unmount(device.clone())),
-        );
+    if let Some(drive) = drive.filter(|d| d.mount.is_some()) {
+        content = content.push(tool(p, "eject", 28.0, Message::Unmount(drive.device.clone(), true)));
     }
     let body = button(content)
         .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 16.0 })
@@ -865,13 +999,13 @@ fn place<'a>(
         .width(Length::Fill)
         .style(if target { flat_target(p) } else { Box::new(flat(p, active, FULL)) });
     let dragging = matches!(app.drag, Drag::Items { .. });
-    let over = app.over.as_ref() == Some(&spot);
-    let device = device.map(|d| d.0);
+    let over = app.over.is_some() && app.over == spot;
+    let device = drive.map(|d| d.device.clone());
     hit(body, move |pointer| match pointer {
         Pointer::Press { .. } => {
             Some(Message::Place { location: location.clone(), device: device.clone(), pointer })
         }
-        Pointer::Move(_) if dragging && !over && !unmounted => Some(Message::Over(Some(spot.clone()))),
+        Pointer::Move(_) if dragging && !over && !unmounted && spot.is_some() => Some(Message::Over(spot.clone())),
         Pointer::Leave if dragging && over => Some(Message::Over(None)),
         _ => None,
     })
@@ -894,32 +1028,40 @@ fn sidebar(app: &App) -> El<'_> {
     let dir = |path: &std::path::Path| Location::Dir(path.to_path_buf());
     let head = row![
         header_button(p, "search", app.tab().search.is_some(), Some(search_message(app))),
-        center(text("Files").size(app.config.font.size + 2.0).font(bold()).color(p.text)),
+        center(text(t!("Files")).size(app.config.font.size + 2.0).font(bold()).color(p.text)),
         header_button(p, "menu", false, Some(Message::MainMenu)),
     ]
     .align_y(Alignment::Center);
-    let mut list = column![place(app, "home", "Home", dir(&places::home()), None)].spacing(2);
+    let mut list = column![
+        place(app, "home", t!("Home"), dir(&places::home()), None, None),
+        place(app, "history", t!("Recent"), Location::Recent, None, None),
+    ]
+    .spacing(2);
     for item in &app.user_dirs {
         if app.bookmarks.iter().any(|b| b.path == item.path) {
             continue;
         }
-        list = list.push(place(app, item.icon, &places::display_name(&item.path), dir(&item.path), None));
+        list = list.push(place(app, item.icon, &places::display_name(&item.path), dir(&item.path), None, None));
     }
-    list = list.push(place(app, "trash", "Trash", Location::Trash, None));
+    list = list.push(place(app, "trash", t!("Trash"), Location::Trash, None, None));
     let line = || container(space()).width(Length::Fill).height(1).style(tinted(p.border(), 0.0));
     if !app.bookmarks.is_empty() {
         list = list.push(container(line()).padding([6, 16]));
         for item in &app.bookmarks {
             let icon = app.user_dirs.iter().find(|d| d.path == item.path).map_or("folder", |d| d.icon);
-            list = list.push(place(app, icon, &item.name, dir(&item.path), None));
+            list = list.push(place(app, icon, &item.name, dir(&item.path), None, None));
         }
     }
     list = list.push(container(line()).padding([6, 16]));
-    list = list.push(place(app, "drive", "Filesystem", dir(std::path::Path::new("/")), None));
+    list = list.push(place(app, "drive", t!("Filesystem"), dir(std::path::Path::new("/")), None, app.root_space));
     for drive in &app.drives {
         let path = drive.mount.clone().unwrap_or_default();
-        let device = Some((drive.device.clone(), drive.mount.is_some()));
-        list = list.push(place(app, "drive", &drive.name, Location::Dir(path), device));
+        let icon = match drive.kind {
+            Kind::Disk => "drive",
+            Kind::Locked => "lock",
+            Kind::Network => "server",
+        };
+        list = list.push(place(app, icon, &drive.name, Location::Dir(path), Some(drive), drive.space));
     }
     let body = scrollable(container(list).padding(Padding { top: 0.0, right: 4.0, bottom: 10.0, left: 12.0 }))
         .direction(thin())
@@ -941,21 +1083,24 @@ fn status(app: &App) -> El<'_> {
     let size = app.config.font.size - 1.0;
     let mut cards = column![].spacing(8).align_x(Alignment::End);
     for op in app.operations.iter().filter(|o| o.visible) {
-        let content = row![
-            column![
-                text(shorten(&format!("{} {}", op.label, op.name), 250.0, size)).size(size),
-                progress_bar(0.0..=1.0, op.progress).girth(5).style(|_| progress_bar::Style {
-                    background: p.selection().into(),
-                    bar: p.accent.into(),
-                    border: border::rounded(FULL),
-                }),
-            ]
-            .spacing(8)
-            .width(260),
-            tool(p, "close", 30.0, Message::Cancel(op.id)),
+        let mut info = column![
+            text(shorten(&format!("{} {}", op.label, op.name), 290.0, size)).size(size),
+            progress_bar(0.0..=1.0, op.progress).girth(5).style(|_| progress_bar::Style {
+                background: p.selection().into(),
+                bar: if op.paused { p.muted.into() } else { p.accent.into() },
+                border: border::rounded(FULL),
+            }),
         ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        .spacing(8)
+        .width(300);
+        if let Some(detail) = op.detail() {
+            info = info.push(text(shorten(&detail, 296.0, size - 1.0)).size(size - 1.0).color(p.muted));
+        }
+        let mut content = row![info].spacing(10).align_y(Alignment::Center);
+        if op.pausable {
+            content = content.push(tool(p, if op.paused { "play" } else { "pause" }, 30.0, Message::Pause(op.id)));
+        }
+        let content = content.push(tool(p, "close", 30.0, Message::Cancel(op.id)));
         cards = cards.push(appear(app, container(content).padding([12, 16]).style(card(p, LARGE)), op.id, 0.0, 10.0));
     }
     let mut corner = column![container(cards).padding(12)].align_x(Alignment::End);
@@ -981,16 +1126,16 @@ fn summary(app: &App) -> Option<String> {
     let only_dirs = entries.iter().all(|e| e.dir);
     let searching = app.tab().searching;
     match entries.as_slice() {
-        [] if searching && !app.tab().shown.is_empty() => Some("Searching…".into()),
+        [] if searching && !app.tab().shown.is_empty() => Some(t!("Searching…").into()),
         [] => None,
-        [one] if one.dir => Some(format!("\"{}\" selected", shorten(&one.name, 320.0, app.config.font.size))),
-        [one] => Some(format!(
+        [one] if one.dir => Some(t!("\"{}\" selected", shorten(&one.name, 320.0, app.config.font.size))),
+        [one] => Some(t!(
             "\"{}\" selected ({})",
             shorten(&one.name, 320.0, app.config.font.size),
             human_size(one.size)
         )),
-        many if only_dirs => Some(format!("{} folders selected", many.len())),
-        many => Some(format!("{} items selected ({})", many.len(), human_size(size))),
+        many if only_dirs => Some(t!("{} selected", count(many.len(), Noun::Folder))),
+        many => Some(t!("{} selected ({})", count(many.len(), Noun::Item), human_size(size))),
     }
 }
 
@@ -1002,7 +1147,7 @@ fn ghost(app: &App) -> Option<El<'_>> {
     let p = &app.palette;
     let label = match paths.as_slice() {
         [one] => shorten(&one.file_name().unwrap_or_default().to_string_lossy(), 200.0, app.config.font.size),
-        many => format!("{} items", many.len()),
+        many => count(many.len(), Noun::Item),
     };
     let origin = app.pane_origin();
     let pill = container(text(label).size(app.config.font.size).color(p.on_accent))
@@ -1048,7 +1193,7 @@ fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
     content = content.push(container(text(&toast.text).size(size)).max_width(460));
     if toast.undo {
         content = content.push(
-            button(text("Undo").size(size).font(bold())).padding([6, 14]).style(flat(p, true, FULL)).on_press(Message::UndoLast),
+            button(text(t!("Undo")).size(size).font(bold())).padding([6, 14]).style(flat(p, true, FULL)).on_press(Message::UndoLast),
         );
     }
     content = content.push(
@@ -1143,6 +1288,7 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
     let action = match message {
         Message::Restore => return Some("restore"),
         Message::Run(_) => return Some("play"),
+        Message::Go(_) => return Some("folder"),
         Message::Act(action) => action,
         _ => return None,
     };
@@ -1159,6 +1305,27 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
         NewFile => "file_new",
         Trash | Delete | EmptyTrash => "trash",
         Undo => "undo",
+        Redo => "redo",
+        Preview => "eye",
+        Duplicate => "copy",
+        Link | PasteLink => "link",
+        Palette => "commands",
+        Connect => "server",
+        Jump => "jump",
+        Recent => "history",
+        ReopenTab => "reopen",
+        Search | SearchContents => "search",
+        Home => "home",
+        Back => "back",
+        Forward => "forward",
+        Up => "up",
+        ViewGrid => "grid",
+        ViewList => "list",
+        CloseTab | Quit => "close",
+        RememberView => "star",
+        Reload => "restore",
+        Location => "path",
+        InvertSelection => "select",
         Extract | ExtractTo => "extract",
         Compress => "archive",
         Properties => "info",
@@ -1218,14 +1385,14 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                 });
             }
         }
-        let mut body = column![title(heading.into()), field("Name", value)];
+        let mut body = column![title(heading.into()), field(t!("Name"), value)];
         if matches!(dialog, Dialog::Compress { .. }) {
             body = body.push(formats);
         }
         body.push(text(problem.unwrap_or(" ")).size(size - 1.0).color(p.danger))
         .push(
             row![
-                plain("Cancel", Message::CloseDialog),
+                plain(t!("Cancel"), Message::CloseDialog),
                 strong(confirm, p.accent, p.on_accent, problem.is_none().then_some(Message::DialogSubmit))
             ]
             .spacing(10),
@@ -1234,35 +1401,35 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         .align_x(Alignment::Center)
     };
     let (width, body): (f32, El<'_>) = match dialog {
-        Dialog::Rename { text, .. } => (400.0, naming("Rename", text, "Rename").into()),
+        Dialog::Rename { text, .. } => (400.0, naming(t!("Rename"), text, t!("Rename")).into()),
         Dialog::Create { folder, text } => {
-            (400.0, naming(if *folder { "New Folder" } else { "New File" }, text, "Create").into())
+            (400.0, naming(if *folder { t!("New Folder") } else { t!("New File") }, text, t!("Create")).into())
         }
-        Dialog::Compress { text, .. } => (430.0, naming("Compress", text, "Compress").into()),
+        Dialog::Compress { text, .. } => (430.0, naming(t!("Compress"), text, t!("Compress")).into()),
         Dialog::ExtractTo { text: value, .. } => {
             let buttons = row![
-                plain("Cancel", Message::CloseDialog),
-                strong("Extract", p.accent, p.on_accent, Some(Message::DialogSubmit))
+                plain(t!("Cancel"), Message::CloseDialog),
+                strong(t!("Extract"), p.accent, p.on_accent, Some(Message::DialogSubmit))
             ];
             let body = column![
-                title("Extract To".into()),
-                field("Folder", value),
-                quiet("A folder that does not exist is created."),
+                title(t!("Extract To").into()),
+                field(t!("Folder"), value),
+                quiet(t!("A folder that does not exist is created.")),
                 buttons.spacing(10)
             ];
             (430.0, body.spacing(12).align_x(Alignment::Center).into())
         }
         Dialog::Password { name, wrong, text: value, .. } => {
-            let note = if *wrong { "Wrong password, try again" } else { "This archive is protected" };
+            let note = if *wrong { t!("Wrong password, try again") } else { t!("This archive is protected") };
             let ready = (!value.is_empty()).then_some(Message::DialogSubmit);
             let buttons = row![
-                plain("Cancel", Message::CloseDialog),
-                strong("Extract", p.accent, p.on_accent, ready)
+                plain(t!("Cancel"), Message::CloseDialog),
+                strong(t!("Extract"), p.accent, p.on_accent, ready)
             ];
             let body = column![
-                title("Password Required".into()),
+                title(t!("Password Required").into()),
                 text(shorten(name, 360.0, size)).size(size),
-                field("Password", value).secure(true),
+                field(t!("Password"), value).secure(true),
                 text(note).size(size - 1.0).color(if *wrong { p.danger } else { p.muted }),
                 buttons.spacing(10)
             ];
@@ -1270,25 +1437,25 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         }
         Dialog::Delete(entries) => {
             let heading = match entries.as_slice() {
-                [one] => format!("Delete \"{}\"?", shorten(&one.name, 260.0, size + 4.0)),
-                many => format!("Delete {} items?", many.len()),
+                [one] => t!("Delete \"{}\"?", shorten(&one.name, 260.0, size + 4.0)),
+                many => t!("Delete {}?", count(many.len(), Noun::Item)),
             };
-            (410.0, confirm(title(heading), quiet("They will be gone permanently. This cannot be undone."), plain("Cancel", Message::CloseDialog), strong("Delete", p.danger, p.background, Some(Message::DialogSubmit))))
+            (410.0, confirm(title(heading), quiet(t!("They will be gone permanently. This cannot be undone.")), plain(t!("Cancel"), Message::CloseDialog), strong(t!("Delete"), p.danger, p.background, Some(Message::DialogSubmit))))
         }
         Dialog::EmptyTrash => (
             410.0,
             confirm(
-                title("Empty the trash?".into()),
-                quiet("Everything in it will be gone permanently."),
-                plain("Cancel", Message::CloseDialog),
-                strong("Empty Trash", p.danger, p.background, Some(Message::DialogSubmit)),
+                title(t!("Empty the trash?").into()),
+                quiet(t!("Everything in it will be gone permanently.")),
+                plain(t!("Cancel"), Message::CloseDialog),
+                strong(t!("Empty Trash"), p.danger, p.background, Some(Message::DialogSubmit)),
             ),
         ),
         Dialog::Conflict { name, dir, more, all, .. } => {
             let (heading, note, action) = if *dir {
-                ("This folder already exists", "Merging replaces files with the same name.", "Merge")
+                (t!("This folder already exists"), t!("Merging replaces files with the same name."), t!("Merge"))
             } else {
-                ("This file already exists", "Replacing overwrites its contents.", "Replace")
+                (t!("This file already exists"), t!("Replacing overwrites its contents."), t!("Replace"))
             };
             let mut body = column![
                 title(heading.into()),
@@ -1298,20 +1465,103 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             .spacing(10)
             .align_x(Alignment::Center);
             if *more {
-                body = body.push(checkbox(*all).label("Do this for all conflicts").text_size(size).on_toggle(Message::AnswerAll));
+                body = body.push(checkbox(*all).label(t!("Do this for all conflicts")).text_size(size).on_toggle(Message::AnswerAll));
             }
             body = body.push(space().height(4)).push(
                 row![
-                    plain("Cancel", Message::Answer(Answer::Cancel)),
-                    plain("Skip", Message::Answer(Answer::Skip)),
-                    plain("Keep Both", Message::Answer(Answer::KeepBoth)),
+                    plain(t!("Cancel"), Message::Answer(Answer::Cancel)),
+                    plain(t!("Skip"), Message::Answer(Answer::Skip)),
+                    plain(t!("Keep Both"), Message::Answer(Answer::KeepBoth)),
                     strong(action, p.danger, p.background, Some(Message::Answer(Answer::Replace))),
                 ]
                 .spacing(8),
             );
             (500.0, body.into())
         }
-        Dialog::Properties { entries, size: total } => (430.0, properties(app, entries, *total)),
+        Dialog::Properties { entries, size: total, space } => (450.0, properties(app, entries, *total, *space)),
+        Dialog::Preview { entry, content, page } => (app.size.width, preview(app, entry, content.as_deref(), *page)),
+        Dialog::Renames { pattern, plan, .. } => (620.0, renames(app, pattern, plan)),
+        Dialog::Palette { items, filter, selected, jump } => {
+            let placeholder = if *jump { t!("Go to a folder") } else { t!("Search commands") };
+            (540.0, column![field(placeholder, filter), palette(app, items, filter, *selected)].spacing(10).into())
+        }
+        Dialog::Connect { address, user, password, refused, busy } => {
+            let entry = |placeholder: &'a str, value: &str, kind: Field| {
+                text_input(placeholder, value)
+                    .on_input(move |text| Message::Field(kind, text))
+                    .on_submit(Message::DialogSubmit)
+                    .size(size)
+                    .padding([10, 16])
+                    .style(input(p, true))
+            };
+            let ready = (!busy && places::server_address(address).is_some()).then_some(Message::DialogSubmit);
+            let unknown = matches!(refused, Some(Refused::Unknown(_)));
+            let note: El<'_> = match refused {
+                _ if *busy => quiet(t!("Connecting…")).into(),
+                None => quiet(t!("For example sftp://me@example.org/srv or smb://nas/films")).into(),
+                Some(Refused::Login) => text(t!("The server wants another name or password")).size(size).color(p.danger).into(),
+                Some(Refused::Failed(why)) => text(why).size(size).color(p.danger).into(),
+                Some(Refused::Unknown(text_)) => column![
+                    text(t!("This server is not known yet. Connect only if you trust it.")).size(size).color(p.danger),
+                    text(text_).size(size - 1.0).color(p.muted),
+                ]
+                .spacing(6)
+                .into(),
+            };
+            let mut body = column![title(t!("Connect to Server").into()), entry(t!("Address"), address, Field::Address).id(DIALOG_INPUT)];
+            if !app.state.servers.is_empty() {
+                let known = app.state.servers.iter().take(4).map(|server| {
+                    button(text(shorten(server, 180.0, size - 1.0)).size(size - 1.0))
+                        .padding([7, 13])
+                        .style(soft(p))
+                        .on_press(Message::Server(server.clone()))
+                        .into()
+                });
+                body = body.push(row(known).spacing(6).wrap().vertical_spacing(6));
+            }
+            let body = body
+                .push(
+                    row![entry(t!("User"), user, Field::User), entry(t!("Password"), password, Field::Password).secure(true)]
+                        .spacing(8),
+                )
+                .push(note)
+                .push(
+                    row![
+                        plain(t!("Cancel"), Message::CloseDialog),
+                        strong(if unknown { t!("Connect Anyway") } else { t!("Connect") }, p.accent, p.on_accent, ready)
+                    ]
+                    .spacing(10),
+                );
+            (480.0, body.spacing(12).align_x(Alignment::Center).into())
+        }
+        Dialog::Unlock { drive, text: value, error, busy } => {
+            let note = match error {
+                _ if *busy => t!("Unlocking…"),
+                Some(error) => error,
+                None => t!("This drive is encrypted"),
+            };
+            let ready = (!value.is_empty() && !busy).then_some(Message::DialogSubmit);
+            let failed = error.is_some() && !busy;
+            let body = column![
+                title(t!("Password Required").into()),
+                text(shorten(&drive.name, 360.0, size)).size(size),
+                field(t!("Password"), value).secure(true),
+                text(note).size(size - 1.0).color(if failed { p.danger } else { p.muted }),
+                row![
+                    plain(t!("Cancel"), Message::CloseDialog),
+                    strong(t!("Unlock"), p.accent, p.on_accent, ready)
+                ]
+                .spacing(10)
+            ];
+            (410.0, body.spacing(12).align_x(Alignment::Center).into())
+        }
+        Dialog::Overwrite(path) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let heading = t!("Replace \"{}\"?", shorten(&name, 260.0, size + 4.0));
+            let replace = strong(t!("Replace"), p.danger, p.background, Some(Message::DialogSubmit));
+            let note = quiet(t!("This file already exists"));
+            (410.0, confirm(title(heading), note, plain(t!("Cancel"), Message::CloseDialog), replace))
+        }
         Dialog::OpenWith { files, apps, filter } => {
             let mut list = column![].spacing(2);
             for item in apps.iter().filter(|a| app::matches_filter(&a.name, filter)).take(60) {
@@ -1326,8 +1576,8 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                 );
             }
             let body = column![
-                title("Open With".into()),
-                field("Search applications", filter),
+                title(t!("Open With").into()),
+                field(t!("Search applications"), filter),
                 scrollable(list).height(320).direction(thin()).style(scroll_style(p)),
             ]
             .spacing(12)
@@ -1338,7 +1588,8 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         Dialog::Shortcuts => (560.0, shortcuts(app)),
     };
     let width = (width * stretch(size)).min(app.size.width - 24.0);
-    let body = container(body).width(width).max_height(app.size.height - 24.0).padding(24).style(card(p, HUGE));
+    let inset = if matches!(dialog, Dialog::Preview { .. } | Dialog::Palette { .. }) { 14 } else { 24 };
+    let body = container(body).width(width).max_height(app.size.height - 24.0).padding(inset).style(card(p, HUGE));
     let backdrop = hit(
         container(space()).width(Length::Fill).height(Length::Fill).style(tinted(alpha(Color::BLACK, 0.35), 0.0)),
         |pointer| matches!(pointer, Pointer::Press { .. }).then_some(Message::CloseDialog),
@@ -1364,7 +1615,7 @@ fn confirm<'a>(
         .into()
 }
 
-fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u64)>) -> El<'a> {
+fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u64)>, space: Option<Space>) -> El<'a> {
     use std::os::unix::fs::PermissionsExt;
     let p = &app.palette;
     let size = app.config.font.size;
@@ -1377,45 +1628,304 @@ fn properties<'a>(app: &'a App, entries: &'a [Arc<Entry>], total: Option<(u64, u
     };
     let bytes = match total {
         Some((bytes, 1)) => human_size(bytes),
-        Some((bytes, files)) => format!("{} in {files} files", human_size(bytes)),
-        None => "Calculating…".into(),
+        Some((bytes, files)) => t!("{} in {}", human_size(bytes), count(files as usize, Noun::File)),
+        None => t!("Calculating…").into(),
     };
     let mut body = column![].spacing(10).align_x(Alignment::Center);
     if let [one] = entries {
         body = body
             .push(picture(app, one, 72.0))
             .push(text(shorten(&one.name, 370.0, size + 3.0)).size(size + 3.0).font(bold()))
-            .push(space().height(4))
-            .push(line("Type", if one.dir { "Folder".into() } else { one.mime.into() }))
-            .push(line("Size", bytes));
+            .push(iced::widget::space().height(4))
+            .push(line(t!("Type"), if one.dir { t!("Folder").into() } else { one.mime.into() }))
+            .push(line(t!("Size"), bytes));
         let parent = match &one.trash {
-            Some(item) => format!("{} (before deletion)", places::pretty(&item.original_parent)),
+            Some(item) => t!("{} (before deletion)", places::pretty(&item.original_parent)),
             None => one.path.parent().map(places::pretty).unwrap_or_default(),
         };
-        body = body.push(line("Location", parent));
+        body = body.push(line(t!("Location"), parent));
         if one.link
             && let Ok(target) = std::fs::read_link(&one.path)
         {
-            body = body.push(line("Link to", target.display().to_string()));
+            body = body.push(line(t!("Link to"), target.display().to_string()));
         }
-        body = body.push(line(if one.trash.is_some() { "Deleted" } else { "Modified" }, human_time(one.mtime)));
+        body = body.push(line(if one.trash.is_some() { t!("Deleted") } else { t!("Modified") }, human_time(one.mtime)));
         if let Ok(meta) = std::fs::metadata(&one.path) {
-            body = body.push(line("Permissions", mode_string(meta.permissions().mode())));
+            let mode = meta.permissions().mode();
+            body = body.push(line(t!("Permissions"), mode_string(mode)));
+            if one.trash.is_none() && owned(&meta) {
+                body = body.push(rights(app, &one.path, mode & 0o7777, one.dir));
+            }
         }
     } else {
         body = body
-            .push(text(format!("{} items", entries.len())).size(size + 4.0).font(bold()))
-            .push(line("Size", bytes));
+            .push(text(count(entries.len(), Noun::Item)).size(size + 4.0).font(bold()))
+            .push(line(t!("Size"), bytes));
     }
-    body.push(space().height(4))
+    if let Some(space) = space {
+        body = body.push(line(t!("Free space"), t!("{} of {}", human_size(space.free), human_size(space.total))));
+    }
+    body.push(iced::widget::space().height(4))
         .push(
-            button(text("Close").size(size).align_x(Alignment::Center).width(Length::Fill))
+            button(text(t!("Close")).size(size).align_x(Alignment::Center).width(Length::Fill))
                 .width(Length::Fill)
                 .padding([10, 16])
                 .style(soft(p))
                 .on_press(Message::CloseDialog),
         )
         .into()
+}
+
+fn owned(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let me = unsafe { libc::geteuid() };
+    me == 0 || me == meta.uid()
+}
+
+/// Switches for reading, writing and running, for the owner, the group and everyone else.
+fn rights<'a>(app: &App, path: &std::path::Path, mode: u32, dir: bool) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let last = if dir { t!("Enter") } else { t!("Run") };
+    let mut lines = column![].spacing(6);
+    for (who, shift) in [(t!("Owner"), 6), (t!("Group"), 3), (t!("Others"), 0)] {
+        let mut line = row![text(who).size(size).color(p.muted).width(100.0 * stretch(size))]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for (label, bit) in [(t!("Read"), 4), (t!("Write"), 2), (last, 1)] {
+            let bit = bit << shift;
+            let chip = button(text(label).size(size - 1.0).width(Length::Fill).align_x(Alignment::Center))
+                .width(Length::Fill)
+                .padding([6, 8])
+                .on_press(Message::SetMode(path.to_path_buf(), mode ^ bit));
+            line = line.push(if mode & bit != 0 { chip.style(filled(p.accent, p.on_accent)) } else { chip.style(soft(p)) });
+        }
+        lines = lines.push(line);
+    }
+    lines.into()
+}
+
+/// The quick look: the file as large as the window allows, with its name above.
+fn preview<'a>(app: &'a App, entry: &'a Entry, content: Option<&'a Content>, page: usize) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let height = (app.size.height - 24.0 - 28.0 - 50.0).max(60.0);
+    let width = app.size.width - 24.0 - 28.0;
+    let mut facts = Vec::new();
+    let body: El<'_> = match content {
+        None => center(text(t!("Loading…")).size(size).color(p.muted)).into(),
+        Some(Content::Picture { handle, size: (w, h), pages }) => {
+            if *pages > 1 {
+                facts.push(t!("Page {} of {}", page + 1, pages));
+            } else if entry.mime.starts_with("image/") && entry.mime != "image/svg+xml" {
+                facts.push(format!("{w} × {h}"));
+            }
+            center(image(handle.clone()).content_fit(iced::ContentFit::ScaleDown).border_radius(SMALL)).into()
+        }
+        Some(Content::Text { parts, cut }) => {
+            if *cut {
+                facts.push(t!("only the beginning").into());
+            }
+            let color = |token: Token| match token {
+                Token::Plain => p.text,
+                Token::Comment => p.muted,
+                Token::Text => p.folder,
+                Token::Number => p.danger,
+                Token::Keyword => p.accent,
+            };
+            let spans: Vec<text::Span<'_, (), iced::Font>> =
+                parts.iter().map(|(token, part)| iced::widget::span(part.as_str()).color(color(*token))).collect();
+            let font = if entry.mime == "text/plain" { crate::font() } else { iced::Font::MONOSPACE };
+            let text = iced::widget::rich_text(spans).size(size).font(font).width(Length::Fill);
+            scrollable(container(text).padding(Padding { top: 12.0, right: 18.0, bottom: 12.0, left: 16.0 }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .direction(thin())
+                .style(scroll_style(p))
+                .into()
+        }
+        Some(Content::Names { list, more }) => {
+            facts.push(if *more { t!("more than {}", count(list.len(), Noun::File)) } else { count(list.len(), Noun::File) });
+            let lines = list.iter().map(|(name, bytes)| {
+                let dir = name.ends_with('/');
+                let mut line = row![
+                    sym(if dir { "folder" } else { "documents" }, 18.0, p.muted),
+                    text(shorten(name, width - 190.0, size)).size(size).width(Length::Fill).wrapping(text::Wrapping::None),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center);
+                if *bytes > 0 {
+                    line = line.push(text(human_size(*bytes)).size(size - 1.0).color(p.muted));
+                }
+                line.into()
+            });
+            scrollable(column(lines).spacing(7).padding(Padding { top: 12.0, right: 18.0, bottom: 12.0, left: 16.0 }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .direction(thin())
+                .style(scroll_style(p))
+                .into()
+        }
+        Some(Content::Folder { items }) => {
+            facts.push(count(*items, Noun::Item));
+            center(picture(app, entry, 160.0_f32.min(height))).into()
+        }
+        Some(Content::Nothing(why)) => {
+            let note = if why.is_empty() { t!("There is no preview for this file") } else { why };
+            let note = text(note).size(size).color(p.muted);
+            center(column![picture(app, entry, 128.0_f32.min(height / 2.0)), note].spacing(18).align_x(Alignment::Center)).into()
+        }
+    };
+    if !entry.dir {
+        facts.push(human_size(entry.size));
+    }
+    let facts = facts.join(" · ");
+    let room = (width - text_width(&facts, size) - 190.0).max(40.0);
+    let mut head = row![
+        space().width(6),
+        text(shorten(&entry.name, room, size + 1.0)).size(size + 1.0).font(bold()).wrapping(text::Wrapping::None),
+        text(facts).size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if let Some(Content::Picture { pages: 2.., .. }) = content {
+        head = head
+            .push(tool(p, "up", 32.0, Message::PreviewPage(page.saturating_sub(1))))
+            .push(tool(p, "down", 32.0, Message::PreviewPage(page + 1)));
+    }
+    if entry.trash.is_none() {
+        head = head.push(button(text(t!("Open")).size(size)).padding([7, 16]).style(soft(p)).on_press(Message::DialogSubmit));
+    }
+    head = head.push(tool(p, "close", 32.0, Message::CloseDialog));
+    let body = container(body).width(Length::Fill).height(height).clip(true).style(tinted(p.background, LARGE));
+    column![head.height(40), body].spacing(10).into()
+}
+
+/// New names for many files, with what each of them becomes.
+fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let field = |placeholder: &'a str, value: &'a str, kind: Field| {
+        text_input(placeholder, value)
+            .on_input(move |text| Message::Field(kind, text))
+            .on_submit(Message::DialogSubmit)
+            .size(size)
+            .padding([10, 16])
+            .style(input(p, true))
+    };
+    let label = |label: &'a str| text(label).size(size).color(p.muted).width(90.0 * stretch(size));
+    let insert = |label: &'static str, part: &'static str| {
+        button(text(label).size(size - 1.0))
+            .padding([6, 12])
+            .style(soft(p))
+            .on_press(Message::Field(Field::Template, format!("{}{part}", pattern.template)))
+    };
+    let half = (620.0 * stretch(size)).min(app.size.width - 24.0) / 2.0 - 82.0;
+    let mut list = column![].spacing(7).padding(Padding { right: 14.0, ..Padding::ZERO });
+    // Problems come first, so none of them is hidden below the limit.
+    let (bad, good): (Vec<_>, Vec<_>) = plan.iter().partition(|l| l.2.is_some());
+    for (from, to, problem) in bad.iter().chain(&good).take(100) {
+        let name = |path: &std::path::Path| shorten(&path.file_name().unwrap_or_default().to_string_lossy(), half, size);
+        let (new, color) = match problem {
+            Some(Problem::Name) => (t!("The name does not work").to_string(), p.danger),
+            Some(Problem::Taken) => (shorten(&t!("{} is taken", name(to)), half, size), p.danger),
+            None if from == to => (name(to), p.muted),
+            None => (name(to), p.text),
+        };
+        list = list.push(
+            row![
+                text(name(from)).size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
+                sym("forward", 16.0, p.muted),
+                text(new).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
+    let changed = plan.iter().filter(|l| l.0 != l.1).count();
+    let ready = bad.is_empty() && changed > 0;
+    let act = if changed > 0 { t!("Rename {}", count(changed, Noun::Item)) } else { t!("Rename").into() };
+    let buttons = row![
+        button(text(t!("Cancel")).size(size).align_x(Alignment::Center).width(Length::Fill))
+            .width(Length::Fill)
+            .padding([10, 16])
+            .style(soft(p))
+            .on_press(Message::CloseDialog),
+        button(text(act).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
+            .width(Length::Fill)
+            .padding([10, 16])
+            .style(filled(p.accent, p.on_accent))
+            .on_press_maybe(ready.then_some(Message::DialogSubmit)),
+    ]
+    .spacing(10);
+    column![
+        text(t!("Rename {}", count(plan.len(), Noun::Item))).size(size + 6.0).font(bold()),
+        row![label(t!("New name")), field(t!("Name"), &pattern.template, Field::Template).id(DIALOG_INPUT)]
+            .align_y(Alignment::Center),
+        row![
+            label(""),
+            insert(t!("Old name"), "{name}"),
+            insert(t!("Number"), "{n}"),
+            insert("001", "{nnn}"),
+            insert(t!("Date"), "{date}"),
+            space().width(Length::Fill),
+            text(t!("Start at")).size(size).color(p.muted),
+            field("1", &pattern.start, Field::Start).width(80),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        row![
+            label(t!("Replace")),
+            field(t!("Find in the old name"), &pattern.find, Field::Find),
+            space().width(8),
+            field(t!("Replace with"), &pattern.replace, Field::Replace)
+        ]
+        .align_y(Alignment::Center),
+        container(scrollable(list).height(220).width(Length::Fill).direction(thin()).style(scroll_style(p)))
+            .padding([12, 16])
+            .style(tinted(p.hover(), LARGE)),
+        buttons,
+    ]
+    .spacing(12)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+/// The lines of the command list or the list of folders, scrolled to the selected one.
+fn palette<'a>(app: &'a App, items: &'a [Item], filter: &str, selected: usize) -> El<'a> {
+    const ROWS: usize = 10;
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let height = (app.line() * 2.0).round();
+    let found = Item::matching(items, filter);
+    let rows = ROWS.min(((app.size.height - 140.0) / height).max(1.0) as usize);
+    let first = (selected + 1).saturating_sub(rows);
+    let mut list = column![].width(Length::Fill);
+    for (index, item) in found.iter().enumerate().skip(first).take(rows) {
+        let on = index == selected;
+        let color = if on { p.on_selection() } else { p.text };
+        let mark: El<'_> = match menu_symbol(&item.message, None) {
+            Some(name) => sym(name, 20.0, if on { color } else { p.muted }),
+            None => space().width(20).into(),
+        };
+        let hint = item.hint.as_deref().unwrap_or_default();
+        let room = 440.0 * stretch(size) - text_width(hint, size - 2.0);
+        let content = row![
+            mark,
+            text(shorten(&item.label, room, size)).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
+            text(hint).size(size - 2.0).color(if on { color } else { p.muted }),
+        ]
+        .spacing(12)
+        .height(Length::Fill)
+        .align_y(Alignment::Center);
+        list = list.push(
+            button(content).width(Length::Fill).height(height).padding([0, 12]).style(flat(p, on, MEDIUM)).on_press(Message::Pick(index)),
+        );
+    }
+    if found.is_empty() {
+        list = list.push(container(text(t!("Nothing found")).size(size).color(p.muted)).height(height).padding([0, 12]).align_y(Alignment::Center));
+    }
+    container(list).height(rows as f32 * height).into()
 }
 
 fn mode_string(mode: u32) -> String {
@@ -1473,13 +1983,13 @@ fn preferences(app: &App) -> El<'_> {
     };
     let mut icons = vec![chip("Kamina".into(), app.config.icon_theme == "kamina", Message::SetIcons("kamina".into()))];
     icons.extend(app.icon_themes.iter().map(|name| chip(name.clone(), app.config.icon_theme == *name, Message::SetIcons(name.clone()))));
-    let toggle = |label: &'static str, on: bool, key: &'static str| -> El<'_> {
+    let toggle_in = |section: &'static str, label: &'static str, on: bool, key: &'static str| -> El<'_> {
         let (bg, knob, line) = if on {
             (p.accent, p.on_accent, p.accent)
         } else {
             (p.pressed(), p.muted, alpha(p.muted, 0.6))
         };
-        let switch = toggler(on).size(26).on_toggle(move |v| Message::Set("view", key, v.into())).style(move |_, _| {
+        let switch = toggler(on).size(26).on_toggle(move |v| Message::Set(section, key, v.into())).style(move |_, _| {
             toggler::Style {
                 background: bg.into(),
                 background_border_width: if on { 0.0 } else { 2.0 },
@@ -1494,47 +2004,56 @@ fn preferences(app: &App) -> El<'_> {
         });
         row![text(label).size(size).width(Length::Fill), switch].align_y(Alignment::Center).into()
     };
+    let toggle = |label: &'static str, on: bool, key: &'static str| toggle_in("view", label, on, key);
+    let languages = [(t!("System"), "auto"), ("English", "en"), ("Русский", "ru"), ("Español", "es")]
+        .map(|(label, id)| chip(label.into(), app.config.language == id, Message::Set("", "language", id.into())));
     let mode = app.config.view.mode;
     let view = row![
-        text("Open folders as").size(size).width(Length::Fill),
-        chip("Grid".into(), mode == Mode::Grid, Message::Set("view", "mode", "grid".into())),
-        chip("List".into(), mode == Mode::List, Message::Set("view", "mode", "list".into())),
+        text(t!("Open folders as")).size(size).width(Length::Fill),
+        chip(t!("Grid").into(), mode == Mode::Grid, Message::Set("view", "mode", "grid".into())),
+        chip(t!("List").into(), mode == Mode::List, Message::Set("view", "mode", "list".into())),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     let content = column![
-        heading("Opacity"),
+        heading(t!("Opacity")),
         group(app, vec![
-            opacity("Files", app.config.window.opacity, Message::SetOpacity).into(),
-            opacity("Frame", app.config.window.sidebar_opacity, Message::SetSidebarOpacity).into(),
+            opacity(t!("Files"), app.config.window.opacity, Message::SetOpacity).into(),
+            opacity(t!("Frame"), app.config.window.sidebar_opacity, Message::SetSidebarOpacity).into(),
         ]),
         space().height(4),
-        heading("Theme"),
+        heading(t!("Theme")),
         themes,
         space().height(4),
-        heading("Icons"),
+        heading(t!("Icons")),
         row(icons).spacing(8).wrap().vertical_spacing(8),
         space().height(4),
-        heading("Files"),
+        heading(t!("Files")),
         group(app, vec![
             view.into(),
-            toggle("Show hidden files", app.config.view.show_hidden, "show_hidden"),
-            toggle("Folders first", app.config.view.folders_first, "folders_first"),
-            toggle("Thumbnails", app.config.view.thumbnails, "thumbnails"),
-            toggle("Open with a single click", app.config.view.single_click, "single_click"),
+            toggle(t!("Show hidden files"), app.config.view.show_hidden, "show_hidden"),
+            toggle(t!("Folders first"), app.config.view.folders_first, "folders_first"),
+            toggle(t!("Thumbnails"), app.config.view.thumbnails, "thumbnails"),
+            toggle(t!("Open with a single click"), app.config.view.single_click, "single_click"),
+            toggle(t!("Search in the folders below"), app.config.view.recursive_search, "recursive_search"),
+            toggle(t!("Mark changes in Git repositories"), app.config.view.git, "git"),
+            toggle_in("window", t!("Open the last tabs at start"), app.config.window.restore_tabs, "restore_tabs"),
         ]),
+        space().height(4),
+        heading(t!("Language")),
+        row(languages).spacing(8).wrap().vertical_spacing(8),
     ]
     .spacing(11)
     .padding(Padding { right: 14.0, ..Padding::ZERO });
     let foot = row![
         text(places::pretty(&app.config_dir.join("config.toml"))).size(size - 1.0).color(p.muted).width(Length::Fill),
-        chip("Edit File".into(), false, Message::Act(Action::EditConfig)),
-        chip("Done".into(), true, Message::CloseDialog),
+        chip(t!("Edit File").into(), false, Message::Act(Action::EditConfig)),
+        chip(t!("Done").into(), true, Message::CloseDialog),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     column![
-        text("Preferences").size(size + 6.0).font(bold()),
+        text(t!("Preferences")).size(size + 6.0).font(bold()),
         scrollable(content).height(Length::Fill).direction(thin()).style(scroll_style(p)),
         foot
     ]
@@ -1608,18 +2127,18 @@ fn shortcuts(app: &App) -> El<'_> {
     for (action, _, label, section, _) in actions {
         if group != *section {
             group = section;
-            list = list.push(space().height(4)).push(text(*section).size(size).font(bold()).color(p.accent));
+            list = list.push(space().height(4)).push(text(tr(section)).size(size).font(bold()).color(p.accent));
         }
-        list = list.push(line(label, app.keymap.labels(Target::Action(*action))));
+        list = list.push(line(tr(label), app.keymap.labels(Target::Action(*action))));
     }
     if !app.config.commands.is_empty() {
-        list = list.push(space().height(4)).push(text("Commands").size(size).font(bold()).color(p.accent));
+        list = list.push(space().height(4)).push(text(t!("Commands")).size(size).font(bold()).color(p.accent));
         for (index, command) in app.config.commands.iter().enumerate() {
             list = list.push(line(&command.name, app.keymap.labels(Target::Command(index))));
         }
     }
     column![
-        text("Keyboard Shortcuts").size(size + 6.0).font(bold()),
+        text(t!("Keyboard Shortcuts")).size(size + 6.0).font(bold()),
         scrollable(list).height(Length::Fill).direction(thin()).style(scroll_style(p)),
     ]
     .spacing(12)
