@@ -1,0 +1,516 @@
+# Which picture a folder gets by its name: "picture: names".
+# Names are in lower case without spaces, dots, dashes and underscores: ".node_modules" is "nodemodules".
+# A name is also found as a part of a longer one, "My Photos 2024", unless it starts with "=".
+# The pictures after [weak] say little, so they give way to another word in the same name: "Unity Projects".
+
+[symbols]
+home: =home homes
+desktop: desktop рабочийстол escritorio cosmic xdg
+documents: document documents doc docs documentation документ документы документация доки documento documentos documentación documentacion paperwork papers
+downloads: download downloads downloaded загрузка загрузки скачанное скачано descarga descargas aria2 jdownloader ytdlp ytdl incoming =dl =dist
+music: music musics song songs mp3 flac soundtrack soundtracks ost музыка песня песни саундтрек música musica músicas canciones mpd cmus kew rhythmbox lollypop mididings
+pictures: picture pictures pic pics image images img imgs изображение изображения картинка картинки imagen imágenes imagenes figures assetsimages png jpg jpeg =jpgs
+videos: video videos movie movies film films видео фильм фильмы кино película peliculas películas vídeo vídeos mp4 mkv clips клипы ролики youtubedl
+projects: =workspace =workspaces =repos =repositories =src =projects =проекты =проект =proyectos =proyecto
+trash: trash recycle recyclebin корзина мусор papelera basura junk garbage хлам
+drive: disk disks drives mount mounts mnt диск диски disco discos partition partitions volumes =media =block udisks2 udisks
+archive: archive archives archived архив архивы archivo archivados zip zips rar tar targz 7z
+terminal: terminal terminals shell shells console tty терминал консоль consola scripts script скрипт скрипты bin =sbin =cmd cli commands команды dotfiles dotconfig
+star: favorite favorites favourites starred избранное лучшее favoritos best
+link: link links shortcut shortcuts ссылки ссылка ярлыки enlaces accesosdirectos symlinks
+font: font fonts typeface typefaces шрифт шрифты fuente fuentes ttf otf typography типографика fontconfig
+text: txt text texts текст тексты textos
+settings: config configs configuration conf =etc confd setting settings preferences prefs options настройка настройки конфиг конфиги параметры ajustes configuración configuracion preferencias cfg systemd sysconfig dconf environment environmentd profile profiles профили perfiles modprobed sysctld xfconf
+keyboard: keyboard keyboards keymap keymaps keybindings клавиатура teclado qmk zmk hotkeys xkb
+apps: app apps application applications программа программы приложение приложения aplicaciones programas programs programfiles programfilesx86 software софт opt applets desktopentries
+play: demo demos playground playgrounds демо example examples sample samples пример примеры ejemplos showcase
+window: windows ui gui window windowing интерфейс interface interfaces ventanas forms dialogs =views screens widgetsui microsoft x11
+history: history =old старое старые viejo antiguos previous versions история historial changelog changelogs revisions snapshots timeshift timeline
+lock: private приватное личное privado секрет секретно secret secrets locked hidden скрытое encrypted vault confidential confidencial luks cryptsetup
+globe: web website websites site sites www browser browsers сайт сайты sitio sitios internet интернет webprojects html публичное
+save: save saves saved savegame savegames savedgames сохранения сохранение сейвы partidas guardados saveddata
+calendar: calendar calendars календарь calendario events события eventos schedule schedules расписание horario meetings meeting встречи reuniones daily weekly monthly yearly ежедневное diario january february march april june july august september october november december январь февраль март апрель июнь июль август сентябрь октябрь ноябрь декабрь enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre =jan =feb =mar =apr =may =май =jun =jul =aug =sep =oct =nov =dec
+article: article articles статья статьи artículos articulos blog blogs блог posts post посты publications публикации publicaciones wiki вики pages content
+tag: tag tags label labels метки теги etiquetas stickers стикеры price prices
+cloud: cloud clouds облако облака nube s3 buckets icloud iclouddrive yandexdisk яндексдиск
+server: server servers сервер серверы servidor servidores =srv hosting хостинг homelab daemon daemons backend services service сервисы servicios systemv
+photo_library: photo photos фото фотки фотография фотографии foto fotos gallery galleries галерея galería galeria album albums альбом альбомы álbum shotwell digikam gthumb raw raws
+photo_camera: camera cameras dcim камера cámara camara snapshotscamera camerauploads 100canon 100media guvcview guvcview2
+screenshot_monitor: screenshot screenshots screencap screencaps скриншот скриншоты снимкиэкрана capturas capturasdepantalla
+video_camera_back: recording recordings records record screencasts screencast запись записи grabaciones rec capture captures webcam вебкамера
+wallpaper: wallpaper wallpapers обои fondos fondosdepantalla background backgrounds фоны hyprpaper
+mood: meme memes мем мемы emoji emojis emoticons gif gifs смешное humor funny юмор
+theaters: cinema anime аниме cartoons мультики мультфильмы dibujos documentary documentaries документальное playwright msplaywright
+live_tv: tv tvshows series serials serial show shows сериал сериалы season seasons сезон сезоны temporada temporadas episodes episode серии iptv
+subtitles: subtitle subtitles subs субтитры subtítulos subtitulos srt captions
+headphones: audiobook audiobooks аудиокниги аудиокнига audiolibros headphones sounddesign
+podcasts: podcast podcasts подкаст подкасты gpodder
+graphic_eq: audio sound sounds sfx звук звуки sonido sonidos аудио voice voices голос голосовые voces wav pulse pulseaudio pipewire wireplumber alsa easyeffects bluetoothaudio cava
+mic: microphone dictaphone диктофон voicememos voicerecordings interviews интервью entrevistas
+piano: midi synth synths instruments инструментымузыка soundfonts vst vst3 lv2 clap sheetmusic ноты partituras piano пианино guitar гитара guitarra
+queue_music: playlist playlists плейлист плейлисты listas tracks track треки soulseek nicotine
+radio: radio радио sdr gnuradio
+animation: animation animations анимация анимации animaciones animators motion timelines
+brush: art arts арт рисунки рисунок drawings drawing dibujo sketches sketch paintings painting картины artwork artworks иллюстрации illustrations illustration ilustraciones brushes кисти pinceles sai procreate
+palette: theme themes тема темы temas color colors colour colours palette palettes палитра цвета colores style styles стили estilos skins skin styling qt5ct qt6ct qtengine kvantum appearance matugen pywal wal
+design_services: design designs дизайн diseño mockup mockups макет макеты maquetas ux uiux brand branding бренд бренды marca logos logo логотип логотипы logotipos
+category: icon icons иконка иконки значки iconos hicolor pixmaps glyphs
+texture: texture textures текстуры текстура texturas material materials patterns tiles tileset tilesets hdri hdris
+gradient: shader shaders шейдеры шейдер glsl hlsl shadergraph postprocessing
+view_in_ar: 3d 3dmodels модели meshes mesh mallas prefab prefabs префабы assets3d obj fbx gltf glb models3d
+deployed_code: stl 3dprint 3dprinting 3dprints 3dпечать gcode slicer orcaslicer bambu thangs
+architecture: cad cadprojects чертёж чертежи чертеж planos blueprints blueprint dwg dxf архитектура architecture arquitectura
+movie_edit: montage монтаж edits видеомонтаж footage renders render рендер рендеры premiere aftereffects timelineedits proxies ediciones
+auto_stories: book books книга книги libro libros ebook ebooks epub библиотекакниг reading чтение lectura lecturas novels романы calibre calibrelibrary fb2 literature литература foliate
+import_contacts: comics comic комикс комиксы manga манга cómics magazines magazine журналы revistas
+local_library: library libraries библиотека biblioteca bibliotecas
+picture_as_pdf: pdf pdfs
+slideshow: presentation presentations slides презентация презентации presentaciones keynote pptx ppt decks talks доклады
+table_chart: spreadsheet spreadsheets excel xlsx xls csv таблицы таблица tablas hojas
+newspaper: news новости noticias newsletter newsletters press рассылки
+rss_feed: rss feeds feed newsboat liferea
+edit_note: note notes заметка заметки notas zettelkasten memo memos writing writings drafts draft черновик черновики borradores journal journals дневник дневники joplindata записки
+checklist: todo todos task tasks задача задачи tareas tarea checklist checklists plans plan планы план planes goals цели roadmap backlog kanban issues тикеты tickets
+translate: translation translations перевод переводы traducciones lang langs language languages язык языки idiomas i18n l10n locale locales localization localisation локализация strings =po =mo английский english inglés deutsch french spanish испанский немецкий французский japanese японский chinese китайский
+school: school школа escuela study studies учёба учеба estudios estudio education образование educación educacion course courses курс курсы cursos curso university университет универ uni universidad college колледж class lectures lecture лекции лекция learning обучение learn tutorials tutorial туториалы tutoriales lessons уроки lecciones семестр semester semestre training diploma диплом дипломная thesis диссертация tesis student студент
+assignment: homework домашка домашнее дз deberes assignment assignments coursework курсовая курсовые лабораторные лабы exams exam экзамен экзамены examen exámenes quiz reports report отчет отчеты отчёт отчёты informes informe рефераты реферат essays essay эссе
+science: science sciences наука ciencia ciencias research исследования исследование investigación lab labs лаборатория laboratorio experiments experiment эксперименты эксперимент experimentos chemistry химия química physics физика física
+biotech: biology биология biología bio genetics dna genomics medicineresearch
+calculate: math maths mathematics математика matemáticas matematicas algebra алгебра calculator геометрия geometry statistics статистика estadística calc
+explore: geography география astronomy астрономия космос explore exploration
+history_edu: philosophy философия law право poems poetry стихи поэзия poesía stories story рассказы cuentos
+work: work работа trabajo job jobs jobsearch office офис oficina career карьера business бизнес negocio negocios company компания empresa vacancies вакансии freelance фриланс portfolio портфолио portafolio corporate
+badge: resume resumes cv резюме currículum curriculum passport passports паспорт паспорта pasaporte ids identity dni визитки businesscards
+person: personal me =my =мое =моё mine users user пользователь usuario usuarios root avatar avatars аватар аватарки profilepictures selfies селфи skel
+group: people люди personas team teams команда equipo equipos clients client клиент клиенты clientes customers friends друзья amigos community сообщество shared общее compartido members group groups группы grupos hr
+family_restroom: family семья familia kids дети niños children parents родители мама папа mom dad padres родственники
+child_care: baby babies малыш ребенок ребёнок bebé kindergarten садик
+toys: toys игрушки lego juguetes
+cake: birthday birthdays деньрождения cumpleaños праздник праздники holiday holidays fiestas party вечеринка partyphotos
+celebration: newyear новыйгод christmas рождество navidad
+favorite: love любовь amor wedding свадьба boda relationship
+contact_page: contact contacts контакт контакты contactos addressbook vcards
+mail: mail mails email emails почта correo correos letter letters письмо письма cartas maildir inbox outbox mbox evolution geary mutt neomutt aerc
+chat: chat chats чат чаты messages сообщения mensajes messenger conversations переписка sms viber skype wechat irc weechat hexchat element matrix slack
+call: phone phones телефон телефоны teléfono calls звонки llamadas voip
+mobile: mobile iphone samsung xiaomi pixel adb apk apks scrcpy kdeconnect мобильный móvil fromphone huawei
+tablet_mac: tablet ipad планшет
+payments: money деньги dinero finance finances финансы finanzas payment payments оплата платежи pagos salary зарплата salario wages cash budget budgets бюджет presupuesto donations донаты
+receipt_long: invoice invoices receipt receipts чек чеки счет счета счёт factura facturas recibos bills bill квитанции квитанция gastos expenses расходы
+account_balance: bank banks банк банки banco bancos tax taxes налог налоги impuestos accounting бухгалтерия contabilidad government госуслуги gov ипотека mortgage loan кредит
+trending_up: marketing маркетинг investments инвестиции inversiones stocks акции trading трейдинг sales продажи ventas crm growth seo smm реклама ads advertising
+currency_bitcoin: crypto криптовалюта крипта cripto wallet wallets blockchain
+contract: contract contracts договор договоры договора contrato contratos agreement agreements соглашения
+policy: license licenses licences licence лицензии лицензия licencias legal legally юридическое policies policy compliance copyright
+gavel: court суд judge юрист laws законы ley leyes
+security: security безопасность seguridad firewall antivirus pentest ctf hacking apparmord selinux audit ufw firewalld polkit polkit1 iptables nftables
+key: key keys password passwords пароль пароли ключ ключи clave claves contraseñas contraseña ssh sshd credentials credential creds tokens auth authentication oauth pki certs cert certificates certificate сертификаты сертификат certificados ssl tls ca acme passwordstore keyrings kwalletd =pass pamd pam gnutls pkcs11
+shopping_cart: shop shopping магазин покупки compras tienda store stores orders order заказы заказ pedidos ecommerce cart wishlist products товары productos
+local_shipping: delivery shipping доставка envíos logistics логистика parcels посылки
+flight: travel travels trip trips путешествие путешествия поездка поездки viaje viajes vacation vacations отпуск каникулы vacaciones flights билеты tour tours туры visa виза
+map: map maps карта карты mapas mapa gps gpx geo gis osm qgis location locations routes маршруты leveldesign level levels уровни niveles
+beach_access: beach море пляж sea ocean playa summer лето verano
+forest: nature природа naturaleza forest лес bosque camping поход походы hiking landscape landscapes пейзажи
+water: river lake озеро река fishing рыбалка pesca
+restaurant: food еда comida recipe recipes рецепт рецепты receta recetas cooking cook кулинария cocina menu меню restaurant ресторан diet диета dieta
+local_cafe: coffee кофе cafe café кафе tea чай
+fitness_center: fitness фитнес sport sports спорт deporte deportes gym тренировки тренировка workout workouts entrenamiento
+sports_soccer: football soccer футбол fútbol futbol basketball hockey
+medical_services: health здоровье salud medical medicine медицина medicina doctor doctors врач врачи анализы hospital больница insurance страховка clinic
+pets: pets pet питомцы mascotas cat cats кот кошка кошки коты gato gatos dog dogs собака собаки perro perros animals животные animales
+directions_car: car cars машина машины авто автомобиль coche coches auto autos vehicle vehicles транспорт vehículos motorcycle moto мото
+directions_bike: bike велосипед bici cycling
+cottage: house дом дача casa realty недвижимость квартира apartment apartments piso rent аренда alquiler
+construction: build builds building сборка сборки compilación compilacion compile construction стройка ремонт repair reforma buildtools cmakefiles makepkg pkgbuilds pkgbuild abs unitybuilds
+handyman: tool tools toolkit toolbox инструмент инструменты herramientas util utils utility utilities утилиты утилита utilidades helpers helper diy
+carpenter: wood woodworking crafts craft поделки manualidades hobby hobbies хобби aficiones
+potted_plant: garden сад огород plants растения jardín jardin
+checkroom: fashion clothes одежда ropa мода moda wardrobe
+self_improvement: yoga йога meditation медитация religion религия mindfulness
+sports_esports: game games игра игры juego juegos gaming gamedev gamedevelopment mygames roms rom emulator emulators emulation эмуляторы эмулятор steamlibrary steamapps gamefiles lutrisgames gamemode gamescope mangohud pandoralauncher irrationalgames zomboid
+extension: mod mods мод моды modding plugin plugins плагин плагины addon addons extension extensions расширения complementos extensiones addins workshop
+casino: boardgames настолки dnd днд ttrpg rpg dice casino poker chess шахматы ajedrez
+bug_report: bug bugs debug debugging баг баги отладка errores crash crashes crashreports crashdumps coredump dumps dump sentryreports
+checklist_rtl: test tests testing тест тесты pruebas prueba spec specs unittest unittests e2e testdata fixtures fixture mocks mock integrationtests testsuite editmode playmode coverage
+code: code coding код código codigo source sources исходники programming программирование programación programacion development разработка desarrollo =dev developer snippets snippet сниппеты include includes headers frontend фронтенд algorithms алгоритмы leetcode codewars hackathon
+data_object: json yaml toml xml schemas schema graphqlschemas dto struct types typings entities =model
+function: function functions lambdas hooks macros formulas
+api: api apis rest endpoints controllers controller routers router middleware middlewares sdk sdks
+hub: network networks сеть red networking networkmanager netctl iwd vpn впн proxy прокси dnsmasq sniff torrentsnet wireshark nmap dbus dbus1 avahi
+lan: lan intranet samba smb nfs sftp ftp
+account_tree: diagram diagrams диаграммы схемы diagramas uml workflow workflows pipelines pipeline flowcharts drawio tree graph graphs графы ci cicd
+widgets: component components компоненты componentes widget widgets виджеты module modules модуль модули módulos modulos elements blocks layouts layout templates template шаблон шаблоны plantillas plantilla partials boilerplate boilerplates starter
+package_2: package packages pkg pkgs пакет пакеты paquetes nodemodules vendor vendors deps dependencies зависимости dependencias thirdparty 3rdparty external externals sitepackages distpackages bower bowercomponents unitypackages deb debs rpm rpms repodata pacman pacmand yay paru makepkgd
+layers: lib libs lib32 lib64 libexec layer layers core ядро framework frameworks common bundles bundle
+database: database databases db dbs sql sqlite3 база базы базаданных basededatos datasets dataset датасет датасеты migrations migration миграции dbeaver seeds baloo =local
+table_rows: log logs лог логи журнал registros registro journald logrotated logrotate
+cached: cache caches cached кэш кеш cachés shadercache thumbnails thumbs миниатюры gpucache codecache nv glcache qtshadercache mesashadercache radv
+schedule: cron crond cronjobs crontabs time timers timer время tiempo timesheets
+hourglass_empty: temp tmp temporary временное временные temporal temporales =t scratch scratchpad lost+found tempfiles
+backup_table: backup backups бэкап бэкапы бекап бекапы резервные резервныекопии copia copias respaldo respaldos bak bkp restic borg duplicity timemachine googletakeout takeout
+sync: sync synced синхронизация sincronización unison
+upload: upload uploads uploaded outgoing выгрузка subidas export exports exported экспорт exportaciones output outputs =out результаты results result resultados released
+input: import imports импорт importaciones input inputs вход
+move_to_inbox: unsorted неразобранное разобрать сортировка sort tosort sinclasificar misc разное other другое otros varios miscellaneous stuff всякое random various остальное
+public: public общедоступные público publico world мир mundo international
+folder_managed: admin administration администрирование administración management управление manager managers dashboard
+rocket_launch: release releases релиз релизы deploy deployment deployments деплой startup стартап launch launcher launchers autostart автозагрузка production =prod hyprlauncher rofi wofi fuzzel dmenu bemenu
+fiber_new: new новое новая nuevo nueva nuevos beta nightly preview
+verified: done готово готовое final финал финальное finished completed complete terminado approved hecho
+priority_high: important важное важные importante urgent срочно urgente critical
+lightbulb: idea ideas идея идеи concept concepts концепт концепты conceptos brainstorm inspiration вдохновение inspiración references reference референс референсы referencias refs prototype prototypes прототип прототипы prototipos draftsideas
+psychology: psychology психология psicología brain mind mentalhealth
+smart_toy: ai ии ia bot bots бот боты robot robots робот роботы robótica robotics chatbot chatbots agent agents агенты agentes chatgpt gpt copilot skills prompts prompt промпты openai aiprojects hermes opentui
+neurology: llm llms ml machinelearning машинноеобучение neural нейросети нейросеть neuronales deeplearning checkpoints checkpoint weights loras lora diffusion stablediffusion comfyui llama llamacpp gguf embeddings inference lmstudio llmbench llamactl koboldcpp whisper automatic1111
+model_training: =models trainingdata finetune finetuning benchmark benchmarks бенчмарки bench perf performance
+memory: hardware железо cpu gpu fpga verilog vhdl firmware прошивка прошивки bios uefi efi drivers driver драйвера драйверы controladores kernel kernels embedded electronics электроника electrónica proc sys grub loader dkms mkinitcpio udev plc stm32 initcpio
+developer_board: iot pcb circuits схемотехника raspberry =boot esp32 esp8266 esp8285 microcontroller microcontrollers microcontroladores esphome
+print: print printing printer printers печать принтер impresora impresiones cups
+scanner: scan scans scanned скан сканы escaneos escáner scanner ocr
+usb: usb flashdrive флешка flash pendrive bluetooth bluez
+save_as: floppy iso isos образы ventoy diskimages
+computer: computer computers компьютер компьютеры ordenador ordenadores laptop ноутбук pc =vm vms virtualmachines виртуалки виртуальныемашины virt libvirt machines sandbox sandboxes bottles
+monitoring: analytics analysis аналитика анализ análisis analisis metrics метрики metricas charts chart графики gráficos monitoring monitor monitors мониторинг telemetry stats stat dashboards kpi htop btop nvtop fastfetch neofetch
+accessibility_new: accessibility a11y доступность accesibilidad
+notifications: notifications notification уведомления notificaciones dunst mako swaync alerts alarms
+visibility: look watch watchlist viewer qview viewers nomacs feh imv
+support: help support помощь поддержка ayuda soporte faq manual manuals инструкция инструкции руководство руководства manuales instructions guide guides гайд гайды guías howto man info
+flag: country countries россия russia españa spain usa flags флаги
+nightlight: dark night ночь noche
+local_fire_department: hot porn xxx nsfw 18 adult
+warning: danger broken сломанное corrupt quarantine deprecated устаревшее obsolete
+conveyor_belt: process processing обработка procesos jobsqueue queue automation автоматизация automatización automations macrosautomation ansibleplaybooks
+wysiwyg: form анкеты анкета formularios заявления заявление
+download: torrent torrents торрент торренты
+volunteer_activism: charity благотворительность gifts gift подарки подарок regalos
+cardio_load: sensors sensor датчики
+admin_panel_settings: sudoersd sudoers
+
+[weak]
+projects: project projects проект проекты proyecto proyectos repo repos repositories репозитории workspace workspaces src
+database: data данные datos =var =db
+folder_open: file files файл файлы archivos folder folders папка папки carpeta carpetas stuffs my мои моя mis nemo
+category: asset assets resource resources ресурсы res recursos материалы materiales media медиа static share collection collections коллекция колекция colección
+model_training: model models modelos
+play: run running start
+grid_view: views view set sets =all все
+layers: base main runtime
+
+[brands]
+steam: steam steamos steamguard steamcmd valvesoftware proton protontricks protonfixes umuprotonfixes
+discord: discord discordcanary vencord vesktop equicord equibop betterdiscord webcord legcord goofcord
+telegram: telegram telegramdesktop ayugram ayugramdesktop kotatogram 64gram tdesktop телеграм телега
+whatsapp: whatsapp whatsapps ватсап zapzap wasistlos
+signal: signaldesktop signalapp
+zoom: zoomus zoomrecordings
+spotify: spotify spicetify spotifyd spotifyplayer
+firefoxbrowser: firefox zen librewolf floorp waterfox
+mozilla: mozilla
+thunderbird: thunderbird betterbird
+googlechrome: chrome googlechrome chromium googlechromeheadless ungoogledchromium chromedriver
+brave: brave bravebrowser bravesoftware
+opera: opera operagx
+vivaldi: vivaldi
+torproject: torbrowser torproject =tor onion
+tampermonkey: tampermonkey userscripts greasemonkey violentmonkey
+git: git githooks lazygit gitconfig
+github: github gh githubdesktop githubcopilot
+gitlab: gitlab
+bitbucket: bitbucket
+gitea: gitea
+forgejo: forgejo
+codeberg: codeberg
+githubactions: githubactions
+docker: docker podman dockerfiles dockerfile dockercompose containers container containerd контейнеры lazydocker
+kubernetes: kubernetes k8s kube minikube k3s k9s kubectl
+helm: helm helmcharts
+rancher: rancher
+argo: argocd argo
+rust: rust rustup cargo crates crate rustlang
+python: python py python2 python3 pip pipx pypi venv virtualenv virtualenvs virtualenvwrapper pycache pytest pytestcache pyenv питон ipython mypycache ruffcache
+uv: =uv
+anaconda: anaconda anaconda3 conda miniconda miniconda3 mamba miniforge3
+jupyter: jupyter notebook notebooks ipynb ipynbcheckpoints
+numpy: numpy
+pandas: pandas
+scikitlearn: sklearn scikitlearn
+tensorflow: tensorflow
+pytorch: pytorch torch
+keras: keras
+kaggle: kaggle
+huggingface: huggingface hf transformers
+ollama: ollama
+opencv: opencv
+nodedotjs: node nodejs nvm fnm nodegyp
+npm: npm npmglobal npmcache npx
+pnpm: pnpm pnpmstore
+yarn: yarn
+bun: bun
+deno: deno
+javascript: javascript js
+typescript: typescript ts
+react: react reactnative jsx tsx
+vuedotjs: vue vuejs
+svelte: svelte sveltekit
+angular: angular ng
+nextdotjs: nextjs next
+nuxt: nuxt nuxtjs
+astro: astro
+vite: vite vitejs
+webpack: webpack
+tailwindcss: tailwind tailwindcss
+sass: sass scss
+css: css stylesheets
+html5: html5 htmls
+threedotjs: threejs
+jquery: jquery
+bootstrap: bootstrap
+express: expressjs
+nestjs: nestjs nest
+redux: redux
+ionic: ionic
+expo: expo
+electron: electron
+tauri: tauri
+jest: jest
+cypress: cypress
+storybook: storybook
+eslint: eslint
+prettier: prettier
+babel: babel
+go: golang gopath gocode gobuild gomod =go
+openjdk: java jdk jre jvm openjdk jna jars jar
+kotlin: kotlin kt mainktscompiledcache
+gradle: gradle
+apachemaven: maven m2
+spring: springboot
+dotnet: dotnet net aspnet csharp cs nuget omnisharp templateengine microsoftdevdiv fsharp vbnet msbuild
+cplusplus: cpp cxx cplusplus c++
+c: clang =c
+php: php composer
+laravel: laravel
+symfony: symfony
+ruby: ruby rb rbenv rvm
+rubygems: gem gems bundler
+rubyonrails: rails
+swift: swift swiftui
+xcode: xcode deriveddata
+flutter: flutter
+dart: dart dartserver pubcache darttool
+elixir: elixir hex phoenix
+erlang: erlang
+haskell: haskell cabal ghcup stackwork
+scala: scala sbt ivy2
+clojure: clojure
+lua: lua luarocks
+perl: perl perl5 cpan
+r: rstudio rlang =r
+julia: julia
+zig: zig
+nim: nim nimble
+ocaml: ocaml opam
+webassembly: wasm webassembly
+solidity: solidity smartcontracts
+gnubash: bash bashrcd bashcompletion bashcompletions bashcompletiond
+zsh: zsh ohmyzsh zshrc zshcustom zinit antigen zplug zim p10k powerlevel10k
+fishshell: fish
+tmux: tmux tmuxplugins zellij
+neovim: nvim neovim lazyvim nvchad astronvim nvimunity
+vim: vim vimrc viminfo gvim
+gnuemacs: emacs emacsd doomemacs doomd spacemacs elisp
+vscodium: vscode vscodeoss visualstudio visualstudiocode vscodeserver vscodium vscodiumserver vs codeoss
+zedindustries: zed
+sublimetext: sublime sublimetext sublimetext3
+jetbrains: jetbrains jetbrainstoolbox rider pycharm webstorm clion goland phpstorm datagrip rustrover riderflow
+intellijidea: intellij intellijidea ideaprojects
+androidstudio: androidstudio androidstudioprojects
+eclipseide: eclipse eclipseworkspace
+cursor: cursorserver cursoride
+windsurf: windsurf codeium
+claude: claude claudecode claudecli claudeclinodejs clauderules anthropic anthropics
+googlegemini: gemini googlegemini
+modelcontextprotocol: mcp mcpservers modelcontextprotocol
+perplexity: perplexity
+deepseek: deepseek
+android: android андроид androidsdk avd emulatorconsole waydroid
+apple: apple ios macos osx mac applesupport ipados
+linux: linux линукс linuxkernel
+archlinux: arch archlinux archsetup aur endeavouros cachyos archiso
+ubuntu: ubuntu
+debian: debian apt dpkg
+fedora: fedora dnf
+nixos: nix nixos nixpkgs homemanager flakes
+gentoo: gentoo portage
+opensuse: opensuse suse
+linuxmint: linuxmint
+manjaro: manjaro
+kalilinux: kali kalilinux
+voidlinux: voidlinux
+alpinelinux: alpine alpinelinux
+freebsd: freebsd bsd
+raspberrypi: raspberrypi rpi raspbian pico picosdk
+arduino: arduino arduino15 arduinoide
+espressif: espressif espidf
+platformio: platformio
+homeassistant: homeassistant hass умныйдом smarthome
+kicad: kicad
+octoprint: octoprint
+unity: unity unity3d unityhub unityprojects unityusertemplates unityassetindex юнити projectsettings unityengine ugui unitypackage
+unrealengine: unreal unrealengine unrealprojects ue ue4 ue5 epicunreal
+godotengine: godot godotengine годот
+bevy: bevy
+cocos: cocos
+renpy: renpy
+gamemaker: gamemaker
+blender: blender blenderprojects блендер blend blends geometrynodes
+houdini: houdini
+cinema4d: cinema4d c4d
+sketch: sketchapp
+figma: figma
+gimp: gimp babl gegl gegl04 xcf
+inkscape: inkscape svg svgs vector vectors вектор vectores
+krita: krita
+kdenlive: kdenlive
+davinciresolve: davinci davinciresolve resolve blackmagic blackmagicdesign resolveproject
+obsstudio: obs obsstudio
+audacity: audacity
+ardour: ardour
+lmms: lmms
+freecad: freecad
+autodesk: autodesk fusion360 autocad 3dsmax maya
+obsidian: obsidian obsidianvault
+notion: notion
+logseq: logseq
+joplin: joplin joplindesktop
+zotero: zotero
+libreoffice: libreoffice openoffice onlyoffice odt
+latex: latex tex texlive texmf
+overleaf: overleaf
+nvidia: nvidia cuda nvidiasettings
+amd: amd rocm radeon
+intel: intel
+vulkan: vulkan vkd3d dxvk
+opengl: opengl gl
+postgresql: postgres postgresql pgsql pgdata pgadmin
+mysql: mysql
+mariadb: mariadb
+sqlite: sqlite
+mongodb: mongodb mongo
+redis: redis
+duckdb: duckdb
+elasticsearch: elasticsearch elastic
+apachekafka: kafka
+rabbitmq: rabbitmq
+nginx: nginx
+apache: apache apache2 httpd
+caddy: caddy
+terraform: terraform tofu
+ansible: ansible
+vagrant: vagrant vagrantd
+jenkins: jenkins
+circleci: circleci
+prometheus: prometheus
+grafana: grafana
+influxdb: influxdb
+sentry: sentry
+vercel: vercel
+netlify: netlify
+cloudflare: cloudflare cloudflared wrangler
+googlecloud: gcloud gcp googlecloud
+digitalocean: digitalocean
+firebase: firebase
+supabase: supabase
+prisma: prisma
+graphql: graphql gql
+wordpress: wordpress wp wpcontent wpadmin wpincludes
+drupal: drupal
+hugo: hugo
+jekyll: jekyll
+django: django
+flask: flask
+fastapi: fastapi
+qt: qt qtcreator qtproject qt5 qt6 qml quickshell
+gtk: gtk gtk2 gtk20 gtk3 gtk30 gtk4 gtk40
+gnome: gnome gnomeshell nautilus gvfs gnomecalculator gnomecontrolcenter glib gedit
+kde: kde kde4 kdeorg plasma dolphin kate konsole kwin baloofileinfo okular krunner gwenview
+xfce: xfce xfce4 thunar
+hyprland: hypr hyprland hyprpm hyprlock hypridle hyprfm caelestia hyprdots
+sway: sway swaylock swayidle
+wayland: wayland xwayland
+i3: i3 i3status i3blocks
+kitty: kittyterm kittywhite =kitty
+alacritty: alacritty
+wezterm: wezterm
+wine: wine wineprefix wineprefixes prefix prefixes winetricks drivec
+lutris: lutris
+heroicgameslauncher: heroic heroicgameslauncher
+epicgames: epic epicgames epicgameslauncher
+gogdotcom: gog goggames goggalaxy gogcom
+ubisoft: ubisoft uplay
+ea: eagames electronicarts originea
+battledotnet: battlenet blizzard
+riotgames: riot riotgames
+leagueoflegends: leagueoflegends
+valorant: valorant
+counterstrike: counterstrike csgo cs2
+dota2: dota dota2
+rockstargames: rockstar rockstargames gta gta5 gtav
+itchdotio: itch itchio
+modrinth: minecraft майнкрафт modrinth prismlauncher multimc tlauncher resourcepacks shaderpacks modpacks modpack
+curseforge: curseforge
+roblox: roblox sober vinegar grapejuice
+playstation: playstation ps1 ps2 ps3 ps4 ps5 psp psx vita pcsx2 rpcs3 duckstation ppsspp
+retroarch: retroarch libretro nes snes gba nds n64 gamecube dolphinemu wii sega genesis melonds mgba mame
+vlcmediaplayer: vlc
+mpv: mpv smplayer celluloid
+kodi: kodi xbmc
+plex: plex plexmediaserver
+jellyfin: jellyfin emby
+ffmpeg: ffmpeg
+transmission: transmission transmissionqt transmissiondaemon
+qbittorrent: qbittorrent
+bittorrent: deluge bittorrent ktorrent utorrent
+dropbox: dropbox
+googledrive: googledrive gdrive гуглдиск
+google: google antigravity
+nextcloud: nextcloud owncloud
+syncthing: syncthing stfolder stversions
+mega: mega megasync
+rclone: rclone
+bitwarden: bitwarden
+keepassxc: keepass keepassxc
+1password: 1password
+gnuprivacyguard: gnupg gpg pgp
+letsencrypt: letsencrypt certbot
+openvpn: openvpn
+wireguard: wireguard amneziawg amnezia
+tailscale: tailscale
+virtualbox: virtualbox virtualboxvms vbox
+vmware: vmware
+qemu: qemu kvm gnomeboxes
+postman: postman
+insomnia: insomnia
+swagger: swagger openapi
+cmake: cmake
+llvm: llvm
+gnu: gnu
+flatpak: flatpak flathub =varapp
+snapcraft: snap snapd snaps
+appimage: appimage appimages appimagelauncher
+homebrew: homebrew brew linuxbrew
+curl: curl
+youtube: youtube ютуб youtubemusic freetube
+twitch: twitch streamlink стримы стрим stream streams
+vk: vk вконтакте вк vkontakte
+instagram: instagram инстаграм insta
+tiktok: tiktok тикток
+x: twitter
+reddit: reddit реддит
+facebook: facebook фейсбук
+pinterest: pinterest
+patreon: patreon boosty
+gmail: gmail
+wikipedia: wikipedia википедия
+anydesk: anydesk
+teamviewer: teamviewer
+warp: warp warpterminal

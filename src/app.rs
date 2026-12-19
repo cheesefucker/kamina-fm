@@ -9,6 +9,7 @@ use crate::clip::{self, Clip};
 use crate::config::{self, Config, Mode, Sort};
 use crate::dnd::{self, Input};
 use crate::entry::{self, Entry, Filter, Location};
+use crate::folders::{self, Folders};
 use crate::geometry::Geometry;
 use crate::git;
 use crate::hit::{Pointer, SWIPE_TIMEOUT};
@@ -115,6 +116,7 @@ pub enum Dialog {
     Connect { address: String, user: String, password: String, refused: Option<Refused>, busy: bool },
     Unlock { drive: Drive, text: String, error: Option<String>, busy: bool },
     Overwrite(PathBuf),
+    FolderIcon { paths: Vec<PathBuf>, filter: String },
     OpenWith { files: Vec<PathBuf>, apps: Vec<apps::App>, filter: String },
     Preferences,
     Shortcuts,
@@ -311,6 +313,9 @@ pub enum Message {
     CloseTab(usize),
     SetTheme(String),
     SetIcons(String),
+    /// Gives the folders of the dialog a picture: a name, nothing for an empty one, or the automatic one.
+    SetFolderIcon(Option<&'static str>),
+    Looked(Vec<(PathBuf, i64, Option<folders::Content>)>),
     SetOpacity(f32),
     SetSidebarOpacity(f32),
     SaveOpacity,
@@ -328,6 +333,7 @@ pub struct App {
     pub themes: Vec<Palette>,
     pub palette: Palette,
     pub icons: Icons,
+    pub folders: Folders,
     pub icon_themes: Vec<String>,
     pub keymap: Keymap,
     pub tabs: Vec<Tab>,
@@ -415,6 +421,7 @@ impl App {
         let palette = themes[0].clone();
         let mut app = Self {
             icons: Icons::new(&palette, "kamina", &user_dirs),
+            folders: Folders::default(),
             size: Size::new(config.window.width, config.window.height),
             hidden: config.view.show_hidden,
             zoom: config.view.icon_size,
@@ -992,7 +999,7 @@ impl App {
         self.old_menu.update(menu, self.menu.is_some());
         self.old_dialog.update(dialog, self.dialog.is_some());
         self.old_toast.update(toast, self.toast.is_some());
-        Task::batch([task, self.pump_thumbs()])
+        Task::batch([task, self.pump_thumbs(), self.pump_folders()])
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -1239,7 +1246,7 @@ impl App {
                         | Dialog::Unlock { text, .. }
                         | Dialog::Password { text, .. },
                     ) => *text = new,
-                    Some(Dialog::OpenWith { filter, .. }) => *filter = new,
+                    Some(Dialog::OpenWith { filter, .. } | Dialog::FolderIcon { filter, .. }) => *filter = new,
                     Some(Dialog::Palette { filter, selected, .. }) => {
                         *filter = new;
                         *selected = 0;
@@ -2031,7 +2038,9 @@ impl App {
                 self.dialog = None;
                 match std::fs::rename(&path, &target) {
                     Ok(()) => {
-                        self.record(Undo::Moved(vec![(path, target.clone())]));
+                        let moved = Undo::Moved(vec![(path, target.clone())]);
+                        self.move_icons(Some(&moved));
+                        self.record(moved);
                         self.tab_mut().select_next = vec![target];
                         self.reload()
                     }
@@ -2238,6 +2247,7 @@ impl App {
                 let way = self.operations.iter().find(|o| o.id == id).map_or(Way::New, |o| o.way);
                 self.operations.retain(|o| o.id != id);
                 let has_undo = undo.is_some() && way == Way::New;
+                self.move_icons(undo.as_ref());
                 match (way, undo) {
                     (Way::New, Some(undo)) => self.record(undo),
                     (Way::Back, undo) => self.redo.extend(undo),
@@ -2453,7 +2463,7 @@ impl App {
         let paths = self.selected_paths();
         let Some(entry) = self.tab().shown.get(index) else { return false };
         let thumb = self.thumbs.get(&(entry.path.clone(), entry.mtime)).cloned().flatten();
-        let icon = thumb.map_or_else(|| self.icons.get(entry), crate::icons::Icon::Image);
+        let icon = thumb.map_or_else(|| self.icon(entry), crate::icons::Icon::Image);
         if !dnd::start(&paths, &icon) {
             return false;
         }
@@ -2691,7 +2701,7 @@ impl App {
         }
         if entries.is_empty() {
             let mut items =
-                self.actions(&[&[NewFolder, NewFile], &[Paste, PasteLink, SelectAll], &[Terminal, Bookmark, CopyPath]]);
+                self.actions(&[&[NewFolder, NewFile], &[Paste, PasteLink, SelectAll], &[Terminal, Bookmark, CopyPath, FolderIcon]]);
             items.extend(self.user_commands(false));
             items.extend([MenuItem::Separator, self.item(Properties)]);
             return items;
@@ -2718,7 +2728,8 @@ impl App {
         items.push(self.item(Compress));
         items.extend(self.user_commands(true));
         items.push(MenuItem::Separator);
-        items.extend(self.actions(&[&[Trash, Delete], &[Properties]]));
+        let last: &[Action] = if all_dirs { &[FolderIcon, Properties] } else { &[Properties] };
+        items.extend(self.actions(&[&[Trash, Delete], last]));
         items
     }
 

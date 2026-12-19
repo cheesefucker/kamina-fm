@@ -29,6 +29,8 @@ pub struct State {
     pub visits: HashMap<PathBuf, Visit>,
     pub recent: Vec<(PathBuf, i64)>,
     pub views: HashMap<PathBuf, View>,
+    /// Pictures the user gave to folders. An empty name is a folder without one.
+    pub icons: HashMap<PathBuf, String>,
     pub tabs: Vec<PathBuf>,
     pub active: usize,
     pub servers: Vec<String>,
@@ -84,6 +86,23 @@ impl State {
         if self.views.len() > MAX_VIEWS {
             self.views.retain(|path, _| path.exists());
         }
+    }
+
+    /// Lets folders keep their pictures when they, or the folders around them, get another path.
+    pub fn move_icons(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        let icons = std::mem::take(&mut self.icons);
+        self.icons = icons
+            .into_iter()
+            .map(|(path, icon)| {
+                let moved = pairs.iter().find_map(|(from, to)| path.strip_prefix(from).ok().map(|rest| (to, rest)));
+                let path = match moved {
+                    Some((to, rest)) if rest.as_os_str().is_empty() => to.clone(),
+                    Some((to, rest)) => to.join(rest),
+                    None => path,
+                };
+                (path, icon)
+            })
+            .collect();
     }
 
     pub fn visit(&mut self, path: PathBuf) {

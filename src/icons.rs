@@ -5,14 +5,17 @@ use crate::theme::{Palette, mix, to_hex};
 use iced::widget::{image, svg};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 thread_local! {
     static CACHE: RefCell<HashMap<(&'static str, bool), svg::Handle>> = RefCell::default();
 }
 
 fn symbol_path(name: &str, filled: bool) -> &'static str {
-    SYMBOLS.iter().find(|s| s.0 == name).map_or("M6 6h12v12H6z", |s| if filled { s.2 } else { s.1 })
+    match SYMBOLS.iter().find(|s| s.0 == name) {
+        Some(found) => if filled { found.2 } else { found.1 },
+        None => crate::folders::outline(name).unwrap_or("M6 6h12v12H6z"),
+    }
 }
 
 pub fn symbol(name: &'static str, filled: bool) -> svg::Handle {
@@ -38,7 +41,8 @@ pub enum Icon {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
-    Folder(Option<&'static str>),
+    /// A folder with a picture, and whether the user chose it.
+    Folder(Option<&'static str>, bool),
     File(Category),
     Mime(&'static str),
 }
@@ -68,14 +72,24 @@ impl Icons {
         self.system.is_some()
     }
 
-    pub fn get(&self, entry: &Entry) -> Icon {
-        let key = if entry.dir {
-            Key::Folder(self.special.get(&entry.path).copied())
-        } else if self.system.is_some() {
+    /// The picture of a folder that has a fixed meaning, such as the music folder.
+    pub fn special(&self, path: &Path) -> Option<&'static str> {
+        self.special.get(path).copied()
+    }
+
+    pub fn folder(&self, glyph: Option<&'static str>, chosen: bool) -> Icon {
+        self.cached(Key::Folder(glyph, chosen))
+    }
+
+    pub fn file(&self, entry: &Entry) -> Icon {
+        self.cached(if self.system.is_some() {
             Key::Mime(entry.mime)
         } else {
             Key::File(category(entry.mime))
-        };
+        })
+    }
+
+    fn cached(&self, key: Key) -> Icon {
         if let Some(icon) = self.cache.borrow().get(&key) {
             return icon.clone();
         }
@@ -87,18 +101,15 @@ impl Icons {
     fn system_icon(&self, key: &Key) -> Option<Icon> {
         let system = self.system.as_ref()?;
         let names = match key {
-            Key::Folder(kind) => {
-                let name = match kind {
-                    Some("home") => "user-home",
-                    Some("desktop") => "user-desktop",
-                    Some("documents") => "folder-documents",
-                    Some("downloads") => "folder-download",
-                    Some("music") => "folder-music",
-                    Some("pictures") => "folder-pictures",
-                    Some("videos") => "folder-videos",
-                    _ => "folder",
-                };
-                vec![name.to_string(), "folder".into()]
+            Key::Folder(None, _) => vec!["folder".into()],
+            Key::Folder(Some(glyph), chosen) => {
+                let mut names: Vec<_> = theme_names(glyph).iter().map(|n| n.to_string()).collect();
+                names.push(format!("folder-{}", glyph.replace('_', "-")));
+                // A chosen picture is drawn if the theme does not have it.
+                if !chosen {
+                    names.push("folder".into());
+                }
+                names
             }
             Key::Mime(mime) => {
                 vec![mime.replace('/', "-"), generic_icon(mime), "text-x-generic".into()]
@@ -118,7 +129,7 @@ impl Icons {
     fn draw(&self, key: &Key) -> Icon {
         let p = &self.palette;
         let text = match key {
-            Key::Folder(kind) => {
+            Key::Folder(kind, _) => {
                 let front = to_hex(p.folder);
                 let shade = if p.is_dark() { p.background } else { iced::Color::BLACK };
                 let back = to_hex(mix(p.folder, shade, 0.32));
@@ -137,7 +148,7 @@ impl Icons {
                 let cat = match key {
                     Key::File(cat) => *cat,
                     Key::Mime(mime) => category(mime),
-                    Key::Folder(_) => Category::Other,
+                    Key::Folder(..) => Category::Other,
                 };
                 let (glyph, tint) = match cat {
                     Category::Image => ("pictures", p.accent),
@@ -170,6 +181,51 @@ impl Icons {
             }
         };
         Icon::Svg(svg::Handle::from_memory(text.into_bytes()))
+    }
+}
+
+/// What icon themes call the folders with our pictures. Most follow Papirus.
+fn theme_names(glyph: &str) -> &'static [&'static str] {
+    match glyph {
+        "home" => &["user-home"],
+        "desktop" => &["user-desktop"],
+        "trash" => &["user-trash"],
+        "downloads" | "download" => &["folder-download", "folder-downloads"],
+        "pictures" | "photo_library" | "wallpaper" => &["folder-pictures", "folder-image"],
+        "photo_camera" => &["folder-photo", "folder-pictures"],
+        "videos" | "theaters" | "live_tv" | "movie_edit" | "video_camera_back" => &["folder-videos", "folder-video"],
+        "headphones" | "graphic_eq" | "queue_music" | "piano" => &["folder-sound", "folder-music"],
+        "projects" => &["folder-projects", "folder-development"],
+        "code" | "data_object" | "function" | "api" => &["folder-code", "folder-development"],
+        "terminal" => &["folder-script"],
+        "archive" => &["folder-tar", "folder-archive"],
+        "backup_table" => &["folder-backup"],
+        "star" => &["folder-favorites"],
+        "lock" | "key" | "security" => &["folder-locked", "folder-private"],
+        "sports_esports" => &["folder-games"],
+        "auto_stories" | "local_library" => &["folder-books", "folder-book"],
+        "import_contacts" => &["folder-comic"],
+        "edit_note" => &["folder-notes"],
+        "checklist" => &["folder-tasks"],
+        "text" | "article" => &["folder-text", "folder-txt"],
+        "settings" => &["folder-config"],
+        "cached" | "hourglass_empty" => &["folder-temp"],
+        "package_2" | "layers" => &["folder-packages", "folder-libraries"],
+        "hub" | "lan" | "server" => &["folder-network", "folder-remote"],
+        "public" => &["folder-publicshare", "folder-public"],
+        "globe" => &["folder-html"],
+        "design_services" | "brush" => &["folder-design", "folder-drawing"],
+        "view_in_ar" | "deployed_code" => &["folder-3d", "folder-print"],
+        "save" => &["folder-saves"],
+        "person" => &["folder-user"],
+        "openjdk" => &["folder-java"],
+        "nodedotjs" => &["folder-node", "folder-nodejs"],
+        "cplusplus" => &["folder-cpp"],
+        "neovim" | "vim" => &["folder-vim"],
+        "googledrive" => &["folder-google-drive"],
+        "apple" => &["folder-apple", "folder-mac"],
+        "gnome" => &["folder-gnome"],
+        _ => &[],
     }
 }
 

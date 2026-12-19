@@ -5,6 +5,7 @@ use crate::app::{
 use crate::archive::Format;
 use crate::config::{Mode, Sort};
 use crate::entry::{Entry, Filter, Location, human_size, human_time};
+use crate::folders;
 use crate::frame::{fillet, frame};
 use crate::geometry::{Geometry, PAD};
 use crate::git::{self, Doing, Status};
@@ -829,7 +830,7 @@ fn picture<'a>(app: &App, entry: &Entry, size: f32) -> El<'a> {
     };
     let hidden = entry.hidden() || app.clip.as_ref().is_some_and(|c| c.cut && c.paths.contains(&entry.path));
     let opacity: f32 = if hidden { 0.5 } else { 1.0 };
-    let art: El<'a> = match (thumb, app.icons.get(entry)) {
+    let art: El<'a> = match (thumb, app.icon(entry)) {
         (Some(handle), _) => image(handle)
             .width(Length::Shrink)
             .height(Length::Shrink)
@@ -1319,7 +1320,8 @@ fn sidebar(app: &App) -> El<'_> {
     if !app.bookmarks.is_empty() {
         list = list.push(container(line()).padding([6, 16]));
         for item in &app.bookmarks {
-            let icon = app.user_dirs.iter().find(|d| d.path == item.path).map_or("folder", |d| d.icon);
+            let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+            let icon = app.folder_glyph(&item.path, &name).0.unwrap_or("folder");
             list = list.push(place(app, icon, &item.name, dir(&item.path), None, None));
         }
     }
@@ -1600,6 +1602,7 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
         InvertSelection => "select",
         Extract | ExtractTo => "extract",
         Compress => "archive",
+        FolderIcon => "folder",
         Properties => "info",
         SelectAll => "select",
         Terminal => "terminal",
@@ -1858,6 +1861,48 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             .spacing(12)
             .align_x(Alignment::Center);
             (410.0, body.into())
+        }
+        Dialog::FolderIcon { paths, filter } => {
+            let now = match paths.as_slice() {
+                [one] => app.folder_glyph(one, &one.file_name().unwrap_or_default().to_string_lossy()).0,
+                _ => None,
+            };
+            let found = folders::matching(filter);
+            let nothing = found.is_empty();
+            let icons = found.into_iter().map(|glyph| {
+                let art: El<'_> = match app.icons.folder(Some(glyph), true) {
+                    Icon::Svg(handle) => svg(handle).width(48).height(48).into(),
+                    Icon::Image(handle) => image(handle).width(48).height(48).into(),
+                };
+                button(art)
+                    .padding(8)
+                    .style(flat(p, now == Some(glyph), MEDIUM))
+                    .on_press(Message::SetFolderIcon(Some(glyph)))
+                    .into()
+            });
+            let list: El<'_> = if nothing {
+                center(quiet(t!("Nothing found"))).into()
+            } else {
+                scrollable(row(icons).spacing(4).wrap().vertical_spacing(4))
+                    .width(Length::Fill)
+                    .direction(thin())
+                    .style(scroll_style(p))
+                    .into()
+            };
+            let body = column![
+                title(t!("Folder Icon").into()),
+                field(t!("Search icons"), filter),
+                container(list).height(360),
+                row![
+                    plain(t!("Cancel"), Message::CloseDialog),
+                    plain(t!("Plain Folder"), Message::SetFolderIcon(Some(""))),
+                    plain(t!("Automatic"), Message::SetFolderIcon(None)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .align_x(Alignment::Center);
+            (600.0, body.into())
         }
         Dialog::Preferences => (620.0, preferences(app)),
         Dialog::Shortcuts => (560.0, shortcuts(app)),
@@ -2322,6 +2367,7 @@ fn preferences(app: &App) -> El<'_> {
             toggle(t!("Show hidden files"), app.config.view.show_hidden, "show_hidden"),
             toggle(t!("Folders first"), app.config.view.folders_first, "folders_first"),
             toggle(t!("Thumbnails"), app.config.view.thumbnails, "thumbnails"),
+            toggle(t!("Choose icons for folders automatically"), app.config.view.folder_icons, "folder_icons"),
             toggle(t!("Open with a single click"), app.config.view.single_click, "single_click"),
             toggle(t!("Search in the folders below"), app.config.view.recursive_search, "recursive_search"),
             toggle(t!("Mark changes in Git repositories"), app.config.view.git, "git"),

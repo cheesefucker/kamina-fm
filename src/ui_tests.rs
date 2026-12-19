@@ -800,6 +800,63 @@ fn tab_steps_through_search_results() {
 }
 
 #[test]
+fn folders_get_pictures() {
+    use crate::folders::Content;
+    let mut ui = Ui::new("");
+    for name in [
+        "Photos", "Unity Projects", "steam", "node_modules", "Blender 4.2", "Рецепты", "2024-05", "Books", "docker",
+        "Wallpapers", "qwerty", "rusty", "Backup", "Fonts", "Minecraft", "Finance", "Telegram Desktop", "github",
+    ] {
+        fs::create_dir_all(ui.root.join(name)).unwrap();
+    }
+    ui.load();
+    let glyph = |ui: &Ui, name: &str| ui.app.folder_glyph(&ui.root.join(name), name);
+    assert_eq!(glyph(&ui, "Unity Projects"), (Some("unity"), false));
+    assert_eq!(glyph(&ui, "qwerty"), (None, false));
+    let found = vec![(ui.root.join("qwerty"), 0, Some(Content::Project("rust")))];
+    ui.send(Message::Looked(found));
+    assert_eq!(glyph(&ui, "qwerty"), (Some("rust"), false));
+    ui.shot("folders");
+    let at = ui.item("qwerty");
+    ui.click(at, Button::Left);
+    ui.send(Message::Act(Action::FolderIcon));
+    ui.shot("folder-icon");
+    ui.send(Message::DialogText("рецепт".into()));
+    ui.shot("folder-icon-search");
+    ui.send(Message::DialogSubmit);
+    assert!(ui.app.dialog.is_none());
+    assert_eq!(glyph(&ui, "qwerty"), (Some("restaurant"), true));
+    let pair = |from: &str, to: &str| (ui.root.join(from), ui.root.join(to));
+    let inner = (ui.root.join("qwerty/a"), "star".to_string());
+    ui.app.state.icons.extend([inner]);
+    let mut state = ui.app.state.clone();
+    state.move_icons(&[pair("qwerty", "other")]);
+    assert_eq!(state.icons[&ui.root.join("other")], "restaurant");
+    assert_eq!(state.icons[&ui.root.join("other/a")], "star");
+    assert_eq!(state.icons.len(), 2);
+    ui.send(Message::Act(Action::Rename));
+    ui.send(Message::DialogText("renamed".into()));
+    ui.send(Message::DialogSubmit);
+    assert_eq!(glyph(&ui, "renamed"), (Some("restaurant"), true));
+    ui.load();
+    let at = ui.item("Photos");
+    ui.click(at, Button::Left);
+    ui.send(Message::Act(Action::FolderIcon));
+    ui.send(Message::SetFolderIcon(Some("")));
+    assert_eq!(glyph(&ui, "Photos"), (None, true));
+    ui.send(Message::Act(Action::FolderIcon));
+    ui.send(Message::SetFolderIcon(None));
+    assert_eq!(glyph(&ui, "Photos"), (Some("photo_library"), false));
+    ui.app.config.view.folder_icons = false;
+    assert_eq!(glyph(&ui, "Photos"), (None, false));
+    assert_eq!(glyph(&ui, "renamed"), (Some("restaurant"), true), "a choice stays");
+    let at = ui.item("notes.txt");
+    ui.click(at, Button::Left);
+    ui.send(Message::Act(Action::FolderIcon));
+    assert!(ui.app.dialog.is_none());
+}
+
+#[test]
 fn filters_narrow_a_search() {
     use crate::entry::{Filter, Kind};
     let mut ui = Ui::new("");

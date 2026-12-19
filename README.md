@@ -42,6 +42,7 @@ Kamina can also:
 - open SFTP and SMB servers and LUKS encrypted drives, and remove USB drives safely;
 - show the speed and time left of a copy, pause it, and check for free space beforehand;
 - remember the view of single folders, frequent folders, recent files and tabs;
+- put pictures on folders by their names and contents, with over 600 to choose from by hand;
 - mark changed files in Git repositories and show the branch, changes, commits and branches (`Ctrl+G`);
 - show downloads from a browser and be the window where other programs choose files.
 
@@ -204,4 +205,4 @@ Kamina is free and stays free. If you like it, you can support development with 
 
 Kamina is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
 
-See the [LICENSE](LICENSE) file for the full text. `vendor/iced_wgpu` is a modified copy of a part of [iced](https://iced.rs) and keeps its own MIT license. `vendor/clipboard_wayland` is based on [window_clipboard](https://github.com/hecrj/window_clipboard) and keeps the Apache 2.0 license.
+See the [LICENSE](LICENSE) file for the full text. `vendor/iced_wgpu` is a modified copy of a part of [iced](https://iced.rs) and keeps its own MIT license. `vendor/clipboard_wayland` is based on [window_clipboard](https://github.com/hecrj/window_clipboard) and keeps the Apache 2.0 license. The pictures on folders come from [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) and [Simple Icons](https://simpleicons.org) (CC0); logos belong to their owners.

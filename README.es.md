@@ -42,6 +42,7 @@ Kamina también puede:
 - abrir servidores SFTP y SMB, unidades cifradas con LUKS, y extraer memorias USB con seguridad;
 - mostrar la velocidad y el tiempo restante al copiar, pausar la copia y comprobar antes el espacio;
 - recordar la vista de cada carpeta, las carpetas frecuentes, los archivos recientes y las pestañas;
+- poner dibujos en las carpetas según su nombre y contenido, con más de 600 para elegir a mano;
 - marcar los archivos cambiados en repositorios Git y mostrar la rama, los cambios, los commits y las ramas (`Ctrl+G`);
 - mostrar las descargas del navegador y ser la ventana para elegir archivos en otros programas.
 
@@ -204,4 +205,4 @@ Kamina es gratis y seguirá siéndolo. Si te gusta, apoya el desarrollo con crip
 
 Kamina es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la GNU General Public License publicada por la Free Software Foundation, versión 3.
 
-El texto completo está en el archivo [LICENSE](LICENSE). `vendor/iced_wgpu` es una copia modificada de una parte de [iced](https://iced.rs) y conserva su propia licencia MIT. `vendor/clipboard_wayland` se basa en [window_clipboard](https://github.com/hecrj/window_clipboard) y conserva la licencia Apache 2.0.
+El texto completo está en el archivo [LICENSE](LICENSE). `vendor/iced_wgpu` es una copia modificada de una parte de [iced](https://iced.rs) y conserva su propia licencia MIT. `vendor/clipboard_wayland` se basa en [window_clipboard](https://github.com/hecrj/window_clipboard) y conserva la licencia Apache 2.0. Los dibujos de las carpetas provienen de [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) y [Simple Icons](https://simpleicons.org) (CC0); los logotipos pertenecen a sus dueños.

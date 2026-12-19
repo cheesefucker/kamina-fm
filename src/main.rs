@@ -7,6 +7,7 @@ mod clip;
 mod config;
 mod dnd;
 mod entry;
+mod folders;
 mod frame;
 mod geometry;
 mod git;

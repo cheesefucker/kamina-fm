@@ -34,6 +34,7 @@ actions! {
     Extract "extract" "Extract Here" "Files" ["ctrl+shift+e"];
     ExtractTo "extract-to" "Extract To…" "Files" [];
     Compress "compress" "Compress…" "Files" ["ctrl+shift+a"];
+    FolderIcon "folder-icon" "Folder Icon…" "Files" [];
     Properties "properties" "Properties" "Files" ["alt+enter", "ctrl+i"];
     SelectAll "select-all" "Select All" "Files" ["ctrl+a"];
     InvertSelection "invert-selection" "Invert Selection" "Files" ["ctrl+shift+i"];

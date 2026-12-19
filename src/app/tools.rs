@@ -108,6 +108,59 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// The picture of a folder, and whether the user chose it.
+    pub fn folder_glyph(&self, path: &Path, name: &str) -> (Option<&'static str>, bool) {
+        if let Some(chosen) = self.state.icons.get(path) {
+            return (folders::known(chosen), true);
+        }
+        let special = self.icons.special(path);
+        let guess = || self.folders.guess(path, name).filter(|_| self.config.view.folder_icons);
+        (special.or_else(guess), false)
+    }
+
+    pub fn icon(&self, entry: &Entry) -> crate::icons::Icon {
+        if !entry.dir {
+            return self.icons.file(entry);
+        }
+        let (glyph, chosen) = self.folder_glyph(&entry.path, &entry.name);
+        self.icons.folder(glyph, chosen)
+    }
+
+    /// Looks into the folders on the screen whose names do not tell enough.
+    pub(super) fn pump_folders(&mut self) -> Task<Message> {
+        if !self.config.view.folder_icons {
+            return Task::none();
+        }
+        let range = self.geometry().visible(self.tab().scroll);
+        let list: Vec<_> = self.tab().shown[range]
+            .iter()
+            .filter(|e| e.dir && !self.state.icons.contains_key(&e.path) && self.icons.special(&e.path).is_none())
+            .filter(|e| self.folders.wants(&e.path, &e.name, e.mtime))
+            .map(|e| (e.path.clone(), e.mtime))
+            .collect();
+        if list.is_empty() {
+            return Task::none();
+        }
+        self.folders.start(&list);
+        background(
+            move || {
+                let look = |(path, mtime): (PathBuf, i64)| {
+                    let content = folders::look_into(&path);
+                    (path, mtime, content)
+                };
+                list.into_iter().map(look).collect()
+            },
+            Message::Looked,
+        )
+    }
+
+    pub(super) fn move_icons(&mut self, undo: Option<&Undo>) {
+        let Some(Undo::Moved(pairs) | Undo::Renamed(pairs)) = undo else { return };
+        if self.state.icons.keys().any(|path| pairs.iter().any(|(from, _)| path.starts_with(from))) {
+            self.change_state(|s| s.move_icons(pairs));
+        }
+    }
+
     fn change_state(&mut self, act: impl FnOnce(&mut State)) {
         self.state = State::change(&self.state_file, act);
     }
@@ -399,6 +452,19 @@ impl App {
                 self.tab_mut().base = Some(view);
                 self.notify(t!("This folder keeps its view and sorting"), false, false)
             }
+            Action::FolderIcon => {
+                let entries = self.selection();
+                let mut paths: Vec<_> =
+                    entries.iter().filter(|e| e.dir && e.trash.is_none()).map(|e| e.path.clone()).collect();
+                if entries.is_empty() {
+                    paths.extend(self.here());
+                }
+                if paths.is_empty() {
+                    return self.notify(t!("Select a folder first"), false, false);
+                }
+                self.dialog = Some(Dialog::FolderIcon { paths, filter: String::new() });
+                operation::focus(DIALOG_INPUT)
+            }
             Action::Palette => self.open_palette(),
             Action::Git => {
                 let Some(repo) = &self.repo else {
@@ -425,6 +491,22 @@ impl App {
                 });
                 let items = items.collect();
                 self.show_items(items, true)
+            }
+            Message::Looked(list) => {
+                self.folders.learn(list);
+                Task::none()
+            }
+            Message::SetFolderIcon(icon) => {
+                let Some(Dialog::FolderIcon { paths, .. }) = self.dialog.take() else { return Task::none() };
+                self.change_state(|s| {
+                    for path in paths {
+                        match icon {
+                            Some(icon) => s.icons.insert(path, icon.to_string()),
+                            None => s.icons.remove(&path),
+                        };
+                    }
+                });
+                Task::none()
             }
             Message::Pick(index) => {
                 let Some(Dialog::Palette { items, filter, .. }) = &self.dialog else { return Task::none() };
@@ -700,6 +782,10 @@ impl App {
                 background(move || places::unlock(&drive.device, &text), Message::Unlocked)
             }
             Dialog::Overwrite(path) => self.answer_chooser(vec![path]),
+            Dialog::FolderIcon { filter, .. } => {
+                let first = folders::matching(&filter).first().copied().filter(|_| !filter.trim().is_empty());
+                first.map_or_else(Task::none, |icon| self.handle(Message::SetFolderIcon(Some(icon))))
+            }
             _ => Task::none(),
         }
     }

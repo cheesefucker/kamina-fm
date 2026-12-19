@@ -76,6 +76,7 @@ pub struct View {
     pub single_click: bool,
     pub recursive_search: bool,
     pub git: bool,
+    pub folder_icons: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -159,6 +160,7 @@ impl Default for View {
             single_click: false,
             recursive_search: false,
             git: true,
+            folder_icons: true,
         }
     }
 }
