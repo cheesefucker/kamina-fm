@@ -1,0 +1,177 @@
+<p align="center">
+  <img src="assets/kamina.svg" width="96" alt="Kamina">
+</p>
+
+<h1 align="center">Kamina</h1>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <b>Español</b>
+</p>
+
+<p align="center">
+  Un gestor de archivos para Linux ligero, rápido y bonito, con temas y atajos a tu gusto.<br>
+  <a href="https://github.com/cheesefucker/kamina-fm/releases/latest"><b>⬇ Descargar la última versión</b></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-1.gif" width="75%" alt="Kamina">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-2.gif" width="75%" alt="Kamina">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-3.gif" width="75%" alt="Kamina">
+</p>
+
+## Qué hace
+
+- **Se ve bien.** Su diseño sigue el de Nautilus e incluye 37 temas: Catppuccin, Rosé Pine, Gruvbox, Nord, Dracula, Tokyo Night, Everforest, Kanagawa, Solarized, Adwaita y más. El fondo puede ser transparente, por separado para los archivos y la barra lateral.
+- **Es ligero.** Está escrito en Rust, sin GTK ni Qt. No consume CPU mientras no lo usas.
+- **Se maneja con el teclado.** Puedes cambiar todos los atajos, también con secuencias como `g g`, y funcionan con cualquier distribución de teclado. Escribe una ruta con autocompletado, o simplemente empieza a escribir para buscar.
+- **Trabaja con archivos comprimidos.** Comprime en ZIP, 7z y tar (gzip, xz, zstd), y los descomprime junto con bzip2, también los ZIP y 7z con contraseña. RAR, ISO y otros formatos menos comunes se descomprimen con `bsdtar`.
+- **Entiende el panel táctil.** Dos dedos a la derecha para volver atrás, a la izquierda para avanzar.
+- **Tiene lo de cada día.** Cuadrícula y lista, pestañas, miniaturas, marcadores, unidades, papelera, deshacer, una terminal en la carpeta actual y tus propios comandos en el menú.
+
+> La interfaz está en inglés.
+
+## Descargar
+
+Abre la [**última versión**](https://github.com/cheesefucker/kamina-fm/releases/latest), baja hasta **Assets** y elige el archivo para tu sistema:
+
+| Tu sistema | Archivo que debes descargar |
+| --- | --- |
+| Arch Linux | `kamina-…-x86_64.pkg.tar.zst` |
+| Ubuntu 24.04+, Debian 13+, Linux Mint 22+ | `kamina_…_amd64.deb` |
+| Otro Linux (Fedora, …) | `kamina-…-linux-x86_64.tar.gz` |
+
+## Instalación
+
+### Arch Linux
+
+```bash
+sudo pacman -U ./kamina-…-x86_64.pkg.tar.zst
+```
+
+### Ubuntu / Debian / Linux Mint
+
+Abre una terminal en la carpeta del archivo descargado y ejecuta:
+
+```bash
+sudo apt install ./kamina_*_amd64.deb
+```
+
+### Otro Linux
+
+Descomprime el archivo y ejecuta el instalador. Se instala en tu carpeta personal, así que no hace falta `sudo`:
+
+```bash
+tar xf kamina-*-linux-x86_64.tar.gz
+cd kamina-*-linux-x86_64
+./install.sh
+```
+
+Para desinstalarlo: `./install.sh --uninstall`.
+
+### Desde el código fuente
+
+Necesitas [Rust](https://rustup.rs) y un compilador de C:
+
+```bash
+git clone https://github.com/cheesefucker/kamina-fm
+cd kamina-fm
+packaging/linux/install.sh
+```
+
+### Abrir las carpetas con Kamina por defecto
+
+```bash
+xdg-mime default kamina.desktop inode/directory
+```
+
+## Teclas útiles
+
+| Teclas | Acción |
+| --- | --- |
+| `Ctrl+L`, `/`, `~` | Escribir una ruta; `Tab` la completa |
+| cualquier letra | Buscar en esta carpeta y sus subcarpetas |
+| `F4`, `Ctrl+.` | Abrir una terminal aquí |
+| `Backspace`, `Alt+←` / `Alt+→` | Atrás / adelante |
+| `Alt+↑` | Carpeta superior |
+| dos dedos a la derecha / izquierda | Atrás / adelante |
+| `Ctrl+T` / `Ctrl+W` | Nueva pestaña / cerrar pestaña |
+| `Ctrl+1` / `Ctrl+2` | Cuadrícula / lista |
+| `Ctrl` + desplazamiento | Tamaño de los iconos |
+| `Ctrl+Shift+E` / `Ctrl+Shift+A` | Extraer aquí / comprimir |
+| `Ctrl+Z` | Deshacer |
+| `F9` | Mostrar u ocultar la barra lateral |
+| `Ctrl+,` / `F1` | Preferencias / todos los atajos |
+
+Al arrastrar, los archivos se mueven dentro de la misma unidad y se copian a otra. Mantén `Ctrl` para copiar o `Shift` para mover.
+
+## Ajustes
+
+Los temas, la opacidad y los iconos se cambian en **Preferences** (`Ctrl+,`). Todo está en `~/.config/kamina/config.toml`, con cada opción explicada. Los cambios se aplican al guardar el archivo; solo la fuente, su grosor y el modo de dibujado necesitan reiniciar.
+
+```toml
+theme = "rose-pine"
+
+[window]
+opacity = 0.85
+sidebar_opacity = 0.7
+
+[font]
+family = "JetBrains Mono"
+weight = "medium"
+size = 16
+
+[keys]
+cursor-down = ["down", "j"]
+go-top = ["home", "g g"]
+
+[[commands]]
+name = "Open in Zed"
+run = "zed {files}"
+key = "ctrl+e"
+```
+
+`kamina --list-actions` muestra los nombres de todas las acciones y `kamina --list-themes` todos los temas. `animations = false` desactiva las animaciones. El desenfoque detrás de una ventana transparente lo hace el compositor; en Hyprland es `decoration:blur`.
+
+### Tu propio tema
+
+Pon un archivo en `~/.config/kamina/themes/`. Su nombre es el identificador del tema:
+
+```toml
+name = "My Mocha"
+inherits = "catppuccin-mocha"
+
+[colors]
+accent = "#f5c2e7"
+folder = "#fab387"
+```
+
+Colores: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Sin `inherits`, los colores que falten se toman de Adwaita Dark.
+
+## ¿Algo no funciona?
+
+- **La ventana no es transparente.** Hace falta un controlador de Vulkan (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` en Arch, `mesa-vulkan-drivers` en Ubuntu) y un compositor.
+- **No se montan las unidades.** Instala `udisks2`.
+- **No se descomprime un RAR o un ISO.** Instala `bsdtar`: el paquete es `libarchive` en Arch y `libarchive-tools` en Ubuntu. Los RAR con contraseña no son compatibles.
+- **Todavía no se pueden arrastrar archivos a otras ventanas.** Copiar y pegar sí funciona; en Wayland, con compositores que tengan el protocolo data-control (Hyprland, Sway, KDE).
+- **Otra cosa**: [abre un issue](https://github.com/cheesefucker/kamina-fm/issues) y describe lo que pasó.
+
+## 💖 Apoyar el proyecto
+
+Kamina es gratis y seguirá siéndolo. Si te gusta, apoya el desarrollo con cripto:
+
+| | |
+|---|---|
+| <img src="docs/donate/btc.png" width="90" alt="Código QR de la dirección Bitcoin"> | **₿ Bitcoin**<br>[`bc1qaz03zypnf7c9m5at5muvatxg3mjdm0c5832edh`](https://blockstream.info/address/bc1qaz03zypnf7c9m5at5muvatxg3mjdm0c5832edh) |
+| <img src="docs/donate/eth.png" width="90" alt="Código QR de la dirección Ethereum"> | **Ξ Ethereum**<br>[`0x175d110451a5cf436d24055fC933625fCf73D65E`](https://etherscan.io/address/0x175d110451a5cf436d24055fC933625fCf73D65E) |
+
+## Licencia
+
+Kamina es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la GNU General Public License publicada por la Free Software Foundation, versión 3.
+
+El texto completo está en el archivo [LICENSE](LICENSE). `vendor/iced_wgpu` es una copia modificada de una parte de [iced](https://iced.rs) y conserva su propia licencia MIT.

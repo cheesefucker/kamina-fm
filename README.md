@@ -1,57 +1,121 @@
-# Kamina
+<p align="center">
+  <img src="assets/kamina.svg" width="96" alt="Kamina">
+</p>
 
-A light, fast and themeable file manager for Linux, written in Rust with
-[iced](https://iced.rs). It looks like Nautilus but does not need GTK or Qt.
+<h1 align="center">Kamina</h1>
 
-- Grid and list views, tabs, thumbnails, drag and drop inside the window, undo
-- Packs and unpacks archives: ZIP, 7z and tar with gzip, xz, zstd or bzip2, also with passwords
-- Two-finger swipes go back and forward; short animations that can be turned off
-- 37 bundled themes: Adwaita, Catppuccin, Rosé Pine, Gruvbox, Nord, Dracula, Tokyo Night,
-  Everforest, Kanagawa, Solarized and more
-- Your own themes in small TOML files, with inheritance
-- Separate background opacity for the files and the sidebar
-- Every shortcut can be changed, including sequences like `g g`; shortcuts work in any
-  keyboard layout
-- Type a path with completion, open a terminal in the current folder, add your own commands
+<p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a>
+</p>
+
+<p align="center">
+  A light, fast and beautiful file manager for Linux, with themes and shortcuts you can make your own.<br>
+  <a href="https://github.com/cheesefucker/kamina-fm/releases/latest"><b>⬇ Download the latest version</b></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-1.gif" width="75%" alt="Kamina">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-2.gif" width="75%" alt="Kamina">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/demo-3.gif" width="75%" alt="Kamina">
+</p>
+
+## What it does
+
+- **Looks good.** The layout follows Nautilus, with 37 built-in themes: Catppuccin, Rosé Pine, Gruvbox, Nord, Dracula, Tokyo Night, Everforest, Kanagawa, Solarized, Adwaita and more. The background can be transparent, separately for the files and the sidebar.
+- **Is light.** Written in Rust, without GTK or Qt. It uses no CPU while you are not touching it.
+- **Is driven from the keyboard.** Every shortcut can be changed, including sequences like `g g`, and they work in any keyboard layout. Type a path with completion, or just start typing to search.
+- **Handles archives.** Packs ZIP, 7z and tar (gzip, xz, zstd), and unpacks them along with bzip2, also when ZIP and 7z are protected by a password. RAR, ISO and other rare formats are unpacked with `bsdtar`.
+- **Understands a touchpad.** Two fingers to the right go back, to the left go forward.
+- **Has the everyday things.** Grid and list, tabs, thumbnails, bookmarks, drives, trash, undo, a terminal in the current folder and your own commands in the menu.
+
+> The interface is in English.
+
+## Download
+
+Open the [**latest release**](https://github.com/cheesefucker/kamina-fm/releases/latest), scroll to **Assets** and take the file for your system:
+
+| Your system | File to download |
+| --- | --- |
+| Arch Linux | `kamina-…-x86_64.pkg.tar.zst` |
+| Ubuntu 24.04+, Debian 13+, Linux Mint 22+ | `kamina_…_amd64.deb` |
+| Any other Linux (Fedora, …) | `kamina-…-linux-x86_64.tar.gz` |
 
 ## Install
 
-```sh
+### Arch Linux
+
+```bash
+sudo pacman -U ./kamina-…-x86_64.pkg.tar.zst
+```
+
+### Ubuntu / Debian / Linux Mint
+
+Open a terminal in the folder with the downloaded file and run:
+
+```bash
+sudo apt install ./kamina_*_amd64.deb
+```
+
+### Other Linux
+
+Unpack the archive and run the installer. It installs to your home folder, so `sudo` is not needed:
+
+```bash
+tar xf kamina-*-linux-x86_64.tar.gz
+cd kamina-*-linux-x86_64
 ./install.sh
 ```
 
-This builds the program and copies it to `~/.local`. Set `PREFIX` to install elsewhere.
+To uninstall: `./install.sh --uninstall`.
 
-`xdg-open` opens files, `lsblk` and `udisksctl` list and mount drives. Any installed
-freedesktop thumbnailer (for example `ffmpegthumbnailer` for videos) is picked up.
-RAR, ISO and other rare archives are unpacked with `bsdtar` (package `libarchive`).
+### From source
 
-## Getting around
+You need [Rust](https://rustup.rs) and a C compiler:
 
-| Shortcut | Action |
+```bash
+git clone https://github.com/cheesefucker/kamina-fm
+cd kamina-fm
+packaging/linux/install.sh
+```
+
+### Open folders with Kamina by default
+
+```bash
+xdg-mime default kamina.desktop inode/directory
+```
+
+## Useful keys
+
+| Keys | Action |
 | --- | --- |
-| `Ctrl+L`, `/` or `~` | Type a path; `Tab` completes, arrows choose |
+| `Ctrl+L`, `/`, `~` | Type a path; `Tab` completes it |
 | any letter | Search in this folder and below |
-| `F4` or `Ctrl+.` | Open a terminal here |
-| `Backspace`, `Alt+Left` / `Alt+Up` | Back / parent folder |
-| `Ctrl+T`, `Ctrl+W` | New tab, close tab |
-| `Ctrl+1`, `Ctrl+2`, `Ctrl+Scroll` | Grid, list, zoom |
-| Two fingers right / left | Back (or parent folder) / forward |
-| `Ctrl+Shift+E`, `Ctrl+Shift+A` | Extract here, compress |
+| `F4`, `Ctrl+.` | Open a terminal here |
+| `Backspace`, `Alt+←` / `Alt+→` | Back / forward |
+| `Alt+↑` | Parent folder |
+| two fingers right / left | Back / forward |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+1` / `Ctrl+2` | Grid / list |
+| `Ctrl` + scroll | Icon size |
+| `Ctrl+Shift+E` / `Ctrl+Shift+A` | Extract here / compress |
 | `Ctrl+Z` | Undo |
-| `Ctrl+,`, `F1` | Preferences, all shortcuts |
+| `F9` | Show or hide the sidebar |
+| `Ctrl+,` / `F1` | Preferences / all shortcuts |
 
-Dragging moves files on the same drive and copies them to another one. Hold `Ctrl` to
-copy or `Shift` to move.
+Dragging moves files on the same drive and copies them to another one. Hold `Ctrl` to copy or `Shift` to move.
 
-## Configuration
+## Settings
 
-`~/.config/kamina/config.toml` is created on the first start with every option
-explained. Changes apply when you save the file.
+Themes, opacity and icons can be changed in **Preferences** (`Ctrl+,`). Everything is in `~/.config/kamina/config.toml`, where each option is explained. Changes apply when you save the file; only the font family, its weight and the renderer need a restart.
 
 ```toml
 theme = "rose-pine"
-animations = true
 
 [window]
 opacity = 0.85
@@ -72,14 +136,11 @@ run = "zed {files}"
 key = "ctrl+e"
 ```
 
-`kamina --list-actions` prints all action names, `kamina --list-themes` all themes.
+`kamina --list-actions` prints the names of all actions, `kamina --list-themes` all themes. `animations = false` turns the animations off. Blur behind a transparent window comes from the compositor; in Hyprland it is `decoration:blur`.
 
-Blur behind a transparent window comes from the compositor. In Hyprland it is
-`decoration:blur`.
+### Your own theme
 
-### Themes
-
-Put a file in `~/.config/kamina/themes/`; its name is the theme id.
+Put a file in `~/.config/kamina/themes/`. Its name is the theme id:
 
 ```toml
 name = "My Mocha"
@@ -90,14 +151,27 @@ accent = "#f5c2e7"
 folder = "#fab387"
 ```
 
-Colors: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`,
-`folder`, `danger`. Without `inherits`, missing colors come from Adwaita Dark.
+Colors: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Without `inherits`, missing colors come from Adwaita Dark.
 
-## Limits
+## Something not working?
 
-- Files cannot be dragged to or from other windows yet. Copy and paste works.
-- Sharing copied files with other programs needs a Wayland compositor with a data-control
-  protocol (Hyprland, Sway, KDE). Copied files leave the clipboard when Kamina closes.
-- Password protected ZIP and 7z archives can be opened, but not created. Protected RAR
-  archives are not supported.
-- No network locations (SFTP, SMB) unless they are mounted as folders.
+- **The window is not transparent.** Transparency needs a Vulkan driver (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils` on Arch, `mesa-vulkan-drivers` on Ubuntu) and a compositor.
+- **Drives are not mounted.** Install `udisks2`.
+- **A RAR or ISO is not unpacked.** Install `bsdtar`: the package is `libarchive` on Arch and `libarchive-tools` on Ubuntu. RAR files with a password are not supported.
+- **Files cannot be dragged to other windows** yet. Copy and paste works, on Wayland in compositors with a data-control protocol (Hyprland, Sway, KDE).
+- **Something else**: [open an issue](https://github.com/cheesefucker/kamina-fm/issues) and describe what happened.
+
+## 💖 Support the project
+
+Kamina is free and stays free. If you like it, you can support development with crypto:
+
+| | |
+|---|---|
+| <img src="docs/donate/btc.png" width="90" alt="Bitcoin address QR code"> | **₿ Bitcoin**<br>[`bc1qaz03zypnf7c9m5at5muvatxg3mjdm0c5832edh`](https://blockstream.info/address/bc1qaz03zypnf7c9m5at5muvatxg3mjdm0c5832edh) |
+| <img src="docs/donate/eth.png" width="90" alt="Ethereum address QR code"> | **Ξ Ethereum**<br>[`0x175d110451a5cf436d24055fC933625fCf73D65E`](https://etherscan.io/address/0x175d110451a5cf436d24055fC933625fCf73D65E) |
+
+## License
+
+Kamina is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
+
+See the [LICENSE](LICENSE) file for the full text. `vendor/iced_wgpu` is a modified copy of a part of [iced](https://iced.rs) and keeps its own MIT license.
