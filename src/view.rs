@@ -4,7 +4,7 @@ use crate::app::{
 };
 use crate::archive::Format;
 use crate::config::{Mode, Sort};
-use crate::entry::{Entry, Filter, Location, human_size, human_time};
+use crate::entry::{self, Entry, Filter, Location, human_size, human_time};
 use crate::folders;
 use crate::frame::{fillet, frame};
 use crate::geometry::{Geometry, PAD};
@@ -20,6 +20,7 @@ use crate::preview::{Content, Token};
 use crate::rename::{Pattern, Problem};
 use crate::t;
 use crate::theme::{Palette, alpha, mix};
+use crate::usage::{self, Folder, Junk, Why};
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self as core_text, Paragraph as _};
 use iced::widget::{
@@ -309,6 +310,9 @@ pub fn view(app: &App) -> El<'_> {
     if app.tab().location == Location::Trash {
         main = main.push(banner(app));
     }
+    if matches!(app.tab().location, Location::Usage(_)) {
+        main = main.push(usage_bar(app));
+    }
     if app.tab().search.is_some() {
         main = main.push(filters(app));
     }
@@ -473,7 +477,8 @@ fn path_bar(app: &App) -> El<'_> {
             .into();
     }
     let edit = Message::Act(Action::Location);
-    let Some(path) = app.tab().location.path() else {
+    let location = &app.tab().location;
+    let Some(path) = location.folder() else {
         let icon = if app.tab().location == Location::Trash { "trash" } else { "history" };
         let content = row![shape(icon, 20.0, p.text, true), text(app.tab().location.title()).size(size).font(bold())]
             .spacing(8)
@@ -485,7 +490,7 @@ fn path_bar(app: &App) -> El<'_> {
     let mut at = Some(path);
     while let Some(current) = at {
         crumbs.push((places::display_name(current), current.to_path_buf()));
-        if current == home {
+        if current == home && location.path().is_some() {
             break;
         }
         at = current.parent();
@@ -526,7 +531,7 @@ fn path_bar(app: &App) -> El<'_> {
             .padding([0, 11])
             .height(BAR - 6.0)
             .style(flat(p, target, FULL))
-            .on_press(if last { edit.clone() } else { Message::Go(Location::Dir(path)) });
+            .on_press(if last { edit.clone() } else { Message::Go(location.beside(path)) });
         bar = bar.push(drop_spot(app, crumb.into(), spot));
     }
     let rest = hit(space().width(Length::Fill).height(Length::Fill), move |pointer| {
@@ -587,6 +592,74 @@ fn banner(app: &App) -> El<'_> {
         .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 20.0 })
         .align_y(Alignment::Center)
         .into()
+}
+
+/// The color of a kind of files. Neighbours in the bar stay apart for color blind people too.
+fn kind_color(p: &Palette, kind: usize) -> Color {
+    const DARK: [u32; 7] = [0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef];
+    const LIGHT: [u32; 7] = [0x257de0, 0xf47230, 0x00b894, 0xf2a600, 0xee7fac, 0x008a17, 0x6a4ce2];
+    let colors = if p.is_dark() { DARK } else { LIGHT };
+    colors.get(kind).map_or(alpha(p.muted, 0.6), |c| Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, *c as u8))
+}
+
+/// How much is in the folder and of what kinds it is.
+fn usage_bar(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let folder = app.usage_here();
+    let room = app.pane_size().width - 30.0;
+    let mut about = String::new();
+    if let Some(folder) = folder {
+        about = t!("{} in {}", human_size(folder.size), count(folder.files as usize, Noun::File));
+        if folder.closed > 0 {
+            about = format!("{about} · {}", t!("without access: {}", count(folder.closed as usize, Noun::Folder)));
+        }
+        if let Some(space) = app.usage.as_ref().and_then(|u| u.space) {
+            let free = t!("{} of {}", human_size(space.free), human_size(space.total));
+            about = format!("{about} · {}: {free}", t!("Free space"));
+        }
+    }
+    let clean = button(text(t!("Clean Up…")).size(size).wrapping(text::Wrapping::None))
+        .padding([8, 18])
+        .style(filled(p.accent, p.on_accent))
+        .on_press_maybe(folder.map(|_| Message::Act(Action::Clean)));
+    let files = button(text(t!("Show Files")).size(size).wrapping(text::Wrapping::None))
+        .padding([8, 18])
+        .style(soft(p))
+        .on_press(Message::Act(Action::Usage));
+    let buttons = text_width(t!("Clean Up…"), size) + text_width(t!("Show Files"), size) + 96.0;
+    let about = text(shorten(&about, (room - buttons).max(40.0), size)).size(size).color(p.muted);
+    let top = row![about.width(Length::Fill).wrapping(text::Wrapping::None), files, clean]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    let mut bar = row![].spacing(2);
+    let mut names = Vec::new();
+    let kinds = folder.map_or([0; usage::KINDS], |f| f.kinds);
+    let total = kinds.iter().sum::<u64>().max(1);
+    for (kind, sum) in kinds.into_iter().enumerate().filter(|(_, sum)| *sum > 0) {
+        let color = kind_color(p, kind);
+        let portion = (sum as f64 / total as f64 * 1000.0) as u16;
+        if portion > 2 {
+            bar = bar.push(container(space()).width(Length::FillPortion(portion)).height(10).style(tinted(color, TINY)));
+        }
+        let name = text(usage::kind_title(kind)).size(size - 1.0).wrapping(text::Wrapping::None);
+        let label = text(human_size(sum)).size(size - 1.0).color(p.muted).wrapping(text::Wrapping::None);
+        let dot = container(space()).width(10).height(10).style(tinted(color, FULL));
+        names.push((sum, row![dot, name, label].spacing(6).align_y(Alignment::Center).into()));
+    }
+    // What does not fit into a narrow window is the least of it.
+    names.sort_by_key(|(sum, _)| std::cmp::Reverse(*sum));
+    let legend = row(names.into_iter().map(|(_, name)| name)).spacing(16).align_y(Alignment::Center);
+    let bar: El<'_> = if folder.is_some_and(|f| f.size > 0) {
+        bar.into()
+    } else {
+        container(space()).width(Length::Fill).height(10).style(tinted(p.hover(), TINY)).into()
+    };
+    let legend = scrollable(legend).direction(scrollable::Direction::Horizontal(
+        scrollable::Scrollbar::new().width(0).scroller_width(0),
+    ));
+    let rows = column![container(top).height(BANNER - 6.0).align_y(Alignment::Center), bar, legend].spacing(8);
+    container(rows).height(app.usage_height()).padding([0, 15]).into()
 }
 
 /// Narrows a search down by place, type, size and date.
@@ -693,6 +766,13 @@ fn columns(app: &App) -> Columns {
     let width = app.pane_size().width;
     let size = app.config.font.size - 1.0;
     let fit = |sample: &str| text_width(sample, size) + 28.0;
+    if matches!(app.tab().location, Location::Usage(_)) {
+        return Columns {
+            size: fit("999.9 bytes").max(fit(t!("Size"))),
+            kind: if width > 560.0 { (width * 0.28).min(320.0) } else { 0.0 },
+            modified: 0.0,
+        };
+    }
     Columns {
         size: if width > 420.0 { fit("999.9 bytes").max(fit(t!("Size"))) } else { 0.0 },
         kind: if width > 720.0 { [t!("Document"), t!("Image"), t!("Archive"), t!("Program")].map(fit).into_iter().fold(0.0, f32::max) } else { 0.0 },
@@ -714,6 +794,10 @@ fn list_head(app: &App) -> El<'_> {
         button(content).padding([6, 10]).width(width).style(flat(p, false, FULL)).on_press(Message::SortBy(sort))
     };
     let mut bar = row![head(t!("Name"), Sort::Name, Length::Fill)];
+    if matches!(app.tab().location, Location::Usage(_)) {
+        bar = bar.push(head(t!("Size"), Sort::Size, Length::Fixed(widths.size + widths.kind)));
+        return container(bar).height(LIST_HEAD).padding([0, PAD as u16]).align_y(Alignment::Center).into();
+    }
     for (label, sort, width) in [
         (t!("Size"), Sort::Size, widths.size),
         (t!("Type"), Sort::Type, widths.kind),
@@ -731,6 +815,8 @@ fn pane(app: &App) -> El<'_> {
     let geo = app.geometry();
     let content: El<'_> = if let Some(error) = &tab.error {
         empty(app, if error == t!("You do not have permission to open this folder") { "lock" } else { "warning" }, error)
+    } else if let Some((files, bytes)) = app.counting().filter(|_| matches!(tab.location, Location::Usage(_))) {
+        empty(app, "drive", t!("Counting… {} in {}", human_size(bytes), count(files as usize, Noun::File)))
     } else if tab.shown.is_empty() {
         let (icon, label) = if tab.searching {
             ("search", t!("Searching…"))
@@ -768,7 +854,7 @@ fn pane(app: &App) -> El<'_> {
     })
 }
 
-fn empty<'a>(app: &App, icon: &'static str, label: &'a str) -> El<'a> {
+fn empty<'a>(app: &App, icon: &'static str, label: impl text::IntoFragment<'a>) -> El<'a> {
     let p = &app.palette;
     let faint = alpha(p.muted, 0.7);
     center(
@@ -1200,6 +1286,10 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
         space().width(if taken > 0.0 { 12.0 } else { 0.0 }),
     ]
     .align_y(Alignment::Center);
+    if let Some(folder) = app.usage_here() {
+        content = content.push(share(app, folder, entry.size, &widths));
+        return container(content).width(Length::Fill).height(geo.cell.height).align_y(Alignment::Center).style(item_style(app, index)).into();
+    }
     let size_text = if entry.dir { "—".into() } else { human_size(entry.size) };
     for (value, width) in [
         (size_text, widths.size),
@@ -1217,6 +1307,27 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
     container(content).width(Length::Fill).height(geo.cell.height).align_y(Alignment::Center).style(item_style(app, index)).into()
 }
 
+/// The size of a file, and which part of its folder that is.
+fn share<'a>(app: &App, folder: &Folder, bytes: u64, widths: &Columns) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size - 1.0;
+    let part = (bytes as f64 / folder.size.max(1) as f64).min(1.0) as f32;
+    let label = |value: String| text(value).size(size).color(p.muted).wrapping(text::Wrapping::None);
+    let mut content = row![container(label(human_size(bytes))).width(widths.size).padding([0, 10])].align_y(Alignment::Center);
+    if widths.kind > 0.0 {
+        let (rail, full) = (p.pressed(), p.accent);
+        let bar = progress_bar(0.0..=1.0, part).girth(6).style(move |_| progress_bar::Style {
+            background: rail.into(),
+            bar: full.into(),
+            border: border::rounded(FULL),
+        });
+        let percent = if part > 0.0 && part < 0.01 { "<1%".into() } else { format!("{:.0}%", part * 100.0) };
+        let percent = container(label(percent)).width(text_width("100%", size) + 20.0).padding([0, 8]);
+        content = content.push(row![bar, percent].width(widths.kind).align_y(Alignment::Center));
+    }
+    content.into()
+}
+
 fn place<'a>(
     app: &App,
     icon: &'static str,
@@ -1232,7 +1343,7 @@ fn place<'a>(
     let spot = match &location {
         Location::Dir(path) => Some(Spot::Dir(path.clone())),
         Location::Trash => Some(Spot::Trash),
-        Location::Recent => None,
+        Location::Recent | Location::Usage(_) => None,
     };
     let target = spot.is_some() && app.over == spot && matches!(app.drag, Drag::Items { .. });
     let color = if unmounted {
@@ -1561,7 +1672,8 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
     let action = match message {
         Message::Restore => return Some("restore"),
         Message::Run(_) => return Some("play"),
-        Message::Go(_) => return Some("folder"),
+        Message::Go(entry::Location::Usage(_)) => return Some("drive"),
+        Message::Go(_) | Message::GitShow(_) => return Some("folder"),
         Message::Act(action) => action,
         _ => return None,
     };
@@ -1585,6 +1697,8 @@ fn menu_symbol(message: &Message, checked: Option<bool>) -> Option<&'static str>
         Palette => "commands",
         Git => "branch",
         Connect => "server",
+        Usage => "drive",
+        Clean => "trash",
         Jump => "jump",
         Recent => "history",
         ReopenTab => "reopen",
@@ -1840,6 +1954,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             let note = quiet(t!("This file already exists"));
             (410.0, confirm(title(heading), note, plain(t!("Cancel"), Message::CloseDialog), replace))
         }
+        Dialog::Clean { found, chosen, sure } => (if *sure { 430.0 } else { 620.0 }, cleaning(app, found.as_ref().map(|f| f.as_slice()), chosen, *sure)),
         Dialog::OpenWith { files, apps, filter } => {
             let mut list = column![].spacing(2);
             for item in apps.iter().filter(|a| app::matches_filter(&a.name, filter)).take(60) {
@@ -1921,6 +2036,86 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
     std::mem::discriminant(dialog).hash(&mut hasher);
     let body = appear(app, center(opaque(body)), hasher.finish(), 0.0, 16.0).leaving(leaving);
     stack![appear(app, opaque(backdrop), 0, 0.0, 0.0).leaving(leaving), body].into()
+}
+
+/// What can be deleted to free space, in groups with what it means to lose it.
+fn cleaning<'a>(app: &App, found: Option<&'a [Junk]>, chosen: &std::collections::HashSet<usize>, sure: bool) -> El<'a> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let quiet = |label: &'a str| text(label).size(size).color(p.muted);
+    let wide = |label: String| text(label).size(size).align_x(Alignment::Center).width(Length::Fill);
+    let cancel = button(wide(t!("Cancel").into())).width(Length::Fill).padding([10, 16]).style(soft(p)).on_press(Message::CloseDialog);
+    let sum: u64 = chosen.iter().filter_map(|i| found?.get(*i)).map(|j| j.size).sum();
+    let act = |label: String| {
+        button(wide(label).font(bold()))
+            .width(Length::Fill)
+            .padding([10, 16])
+            .style(filled(p.danger, p.background))
+            .on_press_maybe((!chosen.is_empty()).then_some(Message::DialogSubmit))
+    };
+    if sure {
+        let heading = t!("Delete {} ({})?", count(chosen.len(), Noun::Item), human_size(sum));
+        let note = quiet(t!("They will be gone permanently. This cannot be undone."));
+        return confirm(text(heading).size(size + 6.0).font(bold()), note, cancel, act(t!("Delete").into()));
+    }
+    let width = (620.0 * stretch(size)).min(app.size.width - 24.0) - 48.0;
+    let check = move |on: bool| {
+        let mark: El<'_> = if on { sym("check", 16.0, p.on_accent) } else { space().into() };
+        let (fill, line) = if on { (p.accent, p.accent) } else { (Color::TRANSPARENT, p.muted) };
+        container(mark).center(20).style(move |_: &iced::Theme| container::Style {
+            background: Some(fill.into()),
+            border: Border { color: line, width: 1.5, radius: 6.0.into() },
+            ..Default::default()
+        })
+    };
+    let mut list = column![].spacing(2).padding(Padding { right: 12.0, ..Padding::ZERO });
+    for why in Why::ALL {
+        let group = || found.unwrap_or_default().iter().enumerate().filter(move |(_, j)| j.why == why);
+        if group().next().is_none() {
+            continue;
+        }
+        let all = group().all(|(i, _)| chosen.contains(&i));
+        let bytes = human_size(group().map(|(_, j)| j.size).sum());
+        let head = row![
+            check(all),
+            column![text(why.title()).size(size).font(bold()), text(why.note()).size(size - 1.0).color(p.muted)].width(Length::Fill),
+            text(bytes).size(size).font(bold())
+        ];
+        list = list.push(
+            button(head.spacing(12).align_y(Alignment::Center))
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(flat(p, false, MEDIUM))
+                .on_press(Message::ChooseAllJunk(why)),
+        );
+        // The trash is one thing, which its heading already stands for.
+        for (index, junk) in group().filter(|_| why != Why::Trash) {
+            let path = shorten(&places::pretty(&junk.path), width - 190.0 * stretch(size), size);
+            let line = row![
+                check(chosen.contains(&index)),
+                text(path).size(size).width(Length::Fill).wrapping(text::Wrapping::None),
+                text(human_size(junk.size)).size(size - 1.0).color(p.muted)
+            ];
+            list = list.push(
+                button(line.spacing(12).align_y(Alignment::Center))
+                    .width(Length::Fill)
+                    .padding(Padding { top: 6.0, right: 10.0, bottom: 6.0, left: 30.0 })
+                    .style(flat(p, false, MEDIUM))
+                    .on_press(Message::ChooseJunk(index)),
+            );
+        }
+    }
+    let height = (app.size.height - 260.0).clamp(140.0, 460.0);
+    let body: El<'a> = match found {
+        None => center(quiet(t!("Searching…"))).height(140).into(),
+        Some([]) => center(quiet(t!("There is nothing to clean here"))).height(140).into(),
+        Some(_) => container(scrollable(list).width(Length::Fill).direction(thin()).style(scroll_style(p))).max_height(height).into(),
+    };
+    let label = if chosen.is_empty() { t!("Choose what to delete").into() } else { t!("Delete {}", human_size(sum)) };
+    column![text(t!("Clean Up")).size(size + 6.0).font(bold()), body, row![cancel, act(label)].spacing(10)]
+        .spacing(14)
+        .align_x(Alignment::Center)
+        .into()
 }
 
 fn confirm<'a>(

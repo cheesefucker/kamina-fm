@@ -58,7 +58,14 @@ impl Ui {
 
     fn load(&mut self) {
         let (id, location) = (self.app.tab().id, self.app.tab().location.clone());
-        let result = entry::list(&location).map(|l| l.into_iter().map(Arc::new).collect());
+        let list = match &location {
+            Location::Usage(path) => match self.app.usage_here() {
+                Some(folder) => crate::usage::list(path, folder),
+                None => return,
+            },
+            _ => entry::list(&location),
+        };
+        let result = list.map(|l| l.into_iter().map(Arc::new).collect());
         let _ = self.app.loaded(id, &location, result);
     }
 
@@ -1141,4 +1148,134 @@ fn repositories_tell_about_themselves() {
     assert!(ui.app.repo.is_some() && ui.app.marks.is_empty());
     ui.send(Message::Go(Location::Dir(root.parent().unwrap().into())));
     assert!(ui.app.repo.is_none());
+}
+
+#[test]
+fn disks_tell_what_fills_them() {
+    use crate::usage::{self, Counter, Junk, Why};
+    let mut ui = Ui::new("");
+    let root = ui.root.clone();
+    let fill = |name: &str, size: usize| {
+        fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        fs::write(root.join(name), vec![1; size]).unwrap();
+    };
+    for (name, size) in [
+        ("Projects/kamina/target/kamina.so", 9_000_000), ("Projects/notes.md", 900_000), ("Music/a.flac", 6_000_000),
+        (".hidden/film.mkv", 12_000_000), ("photo.png", 3_000_000), ("backup.tar.gz", 5_000_000), ("manual.pdf", 2_000_000),
+    ] {
+        fill(name, size);
+    }
+    let before = ui.app.pane_size().height;
+    let guard = ui.runtime.enter();
+    let _ = ui.app.update(Message::Act(Action::Usage));
+    drop(guard);
+    assert_eq!(ui.app.tab().location, Location::Usage(root.clone()));
+    assert!(ui.app.counting().is_some() && ui.app.tab().shown.is_empty());
+    ui.shot("usage-counting");
+    let count = |ui: &mut Ui| {
+        let tree = usage::scan(&root, &Counter::default()).unwrap();
+        let space = crate::places::space(&root);
+        ui.send(Message::Counted { id: ui.app.usage_id(), tree, space });
+        ui.load();
+    };
+    ui.send(Message::Counted { id: 0, tree: Arc::default(), space: None });
+    assert!(ui.app.counting().is_some(), "an old count is ignored");
+    count(&mut ui);
+    let names: Vec<_> = ui.app.tab().shown.iter().take(4).map(|e| e.name.clone()).collect();
+    assert_eq!(names, [".hidden", "Projects", "Music", "backup.tar.gz"]);
+    assert!(ui.app.pane_size().height < before);
+    let music = ui.item("Music");
+    ui.click(music, Button::Left);
+    assert_eq!(ui.selected(), ["Music"], "the rows are where they are drawn");
+    ui.shot("usage");
+    ui.click(music, Button::Right);
+    ui.shot("usage-menu");
+    ui.send(Message::CloseMenu);
+
+    // Folders inside are known already, and leaving and coming back does not count again.
+    ui.send(Message::Act(Action::Open));
+    assert_eq!(ui.app.tab().location, Location::Usage(root.join("Music")));
+    assert!(ui.app.counting().is_none() && ui.app.tab().shown[0].name == "a.flac");
+    ui.send(Message::Act(Action::Up));
+    assert_eq!((ui.app.title(), ui.selected()), ("Space in Demo".into(), vec!["Music".into()]));
+    ui.send(Message::Act(Action::Usage));
+    assert_eq!(ui.app.tab().location, Location::Dir(root.clone()), "shows the files of this folder");
+    ui.send(Message::Act(Action::Back));
+    assert!(ui.app.counting().is_none() && !ui.app.tab().shown.is_empty());
+
+    ui.send(Message::Act(Action::Clean));
+    assert!(matches!(ui.app.dialog, Some(Dialog::Clean { found: None, .. })));
+    let junk = |why, path: &str, size| Junk { why, path: root.join(path), size };
+    ui.send(Message::Junk(Arc::new(vec![
+        junk(Why::Large, "backup.tar.gz", 5_000_000),
+        junk(Why::Build, "Projects/kamina/target", 9_000_000),
+        junk(Why::Cache, ".cache/browser", 1_700_000_000),
+        junk(Why::Cache, ".cache/thumbnails", 320_000_000),
+        junk(Why::Trash, "Trash", 2_500_000_000),
+    ])));
+    ui.named(Named::Enter);
+    assert!(matches!(ui.app.dialog, Some(Dialog::Clean { sure: false, .. })), "nothing is chosen by itself");
+    ui.shot("clean-empty");
+    ui.send(Message::ChooseAllJunk(Why::Cache));
+    ui.send(Message::ChooseJunk(1));
+    ui.shot("clean");
+    ui.send(Message::Set("", "language", "ru".into()));
+    ui.shot("clean-ru");
+    ui.send(Message::Set("", "language", "en".into()));
+    ui.send(Message::ChooseAllJunk(Why::Cache));
+    ui.named(Named::Enter);
+    ui.shot("clean-sure");
+    let target = root.join("Projects/kamina/target");
+    assert!(target.exists() && matches!(ui.app.dialog, Some(Dialog::Clean { sure: true, .. })), "asks once more");
+    ui.named(Named::Enter);
+    wait(|| !target.exists());
+    assert!(ui.app.dialog.is_none() && root.join("backup.tar.gz").exists());
+
+    ui.send(Message::Set("", "language", "ru".into()));
+    ui.send(Message::SetTheme("rose-pine-dawn".into()));
+    ui.shot("usage-light-ru");
+    ui.send(Message::Resized(Size::new(480.0, 600.0)));
+    ui.shot("usage-narrow");
+}
+
+/// Runs the real background work, which the other tests leave out.
+fn run(ui: &mut Ui, mut tasks: Vec<iced::Task<Message>>) {
+    use iced::futures::StreamExt;
+    use iced_test::runtime::{Action as Effect, task};
+    while let Some(task) = tasks.pop() {
+        let Some(mut stream) = task::into_stream(task) else { continue };
+        while let Ok(Some(effect)) = ui.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(500), stream.next()).await
+        }) {
+            if let Effect::Output(message) = effect {
+                tasks.push(ui.app.update(message));
+            }
+        }
+    }
+}
+
+#[test]
+fn counting_reaches_the_window() {
+    let mut ui = Ui::new("");
+    let handle = ui.runtime.handle().clone();
+    fs::write(ui.root.join("Music/a.flac"), vec![1; 5_000_000]).unwrap();
+    let guard = handle.enter();
+    let tasks = vec![ui.app.update(Message::Act(Action::Usage))];
+    run(&mut ui, tasks);
+    drop(guard);
+    assert!(ui.app.counting().is_none() && !ui.app.tab().loading);
+    let first = &ui.app.tab().shown[0];
+    assert_eq!((first.name.as_str(), first.size >= 5_000_000), ("Music", true));
+    // Deleting it changes the sums without counting everything again.
+    let before = ui.app.usage_here().unwrap().size;
+    let guard = handle.enter();
+    let tasks = vec![ui.app.start_job(crate::ops::Job::Delete(vec![ui.root.join("Music/a.flac")]))];
+    run(&mut ui, tasks);
+    drop(guard);
+    let after = ui.app.usage_here().unwrap().size;
+    assert!(before - after >= 5_000_000, "{before} {after}");
+    ui.send(Message::Act(Action::Usage));
+    ui.app.tab_mut().back.clear();
+    ui.send(Message::Nothing);
+    assert!(ui.app.usage.is_none(), "nothing is kept when no tab needs it");
 }

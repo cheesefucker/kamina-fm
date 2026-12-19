@@ -25,6 +25,7 @@ mod state;
 mod symbols;
 mod theme;
 mod thumbs;
+mod usage;
 #[cfg(test)]
 mod ui_tests;
 mod view;

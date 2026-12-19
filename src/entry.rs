@@ -27,6 +27,8 @@ pub enum Location {
     Trash,
     /// Files that were opened lately.
     Recent,
+    /// What takes up space in a folder.
+    Usage(PathBuf),
 }
 
 impl Location {
@@ -35,13 +37,30 @@ impl Location {
             Self::Dir(path) => places::display_name(path),
             Self::Trash => t!("Trash").into(),
             Self::Recent => t!("Recent").into(),
+            Self::Usage(path) => t!("Space in {}", places::display_name(path)),
         }
     }
 
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Dir(path) => Some(path),
+            Self::Trash | Self::Recent | Self::Usage(_) => None,
+        }
+    }
+
+    /// The folder that is shown, be it as files or as used space.
+    pub fn folder(&self) -> Option<&Path> {
+        match self {
+            Self::Dir(path) | Self::Usage(path) => Some(path),
             Self::Trash | Self::Recent => None,
+        }
+    }
+
+    /// Another folder, shown in the same way.
+    pub fn beside(&self, path: PathBuf) -> Self {
+        match self {
+            Self::Usage(_) => Self::Usage(path),
+            _ => Self::Dir(path),
         }
     }
 }
@@ -199,7 +218,7 @@ pub fn category(mime: &str) -> Category {
 
 pub fn list(location: &Location) -> Result<Vec<Entry>, String> {
     match location {
-        Location::Dir(path) => {
+        Location::Dir(path) | Location::Usage(path) => {
             let read = std::fs::read_dir(path).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => t!("You do not have permission to open this folder").into(),
                 std::io::ErrorKind::NotFound => t!("This folder does not exist").into(),

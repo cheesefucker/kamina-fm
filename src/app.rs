@@ -1,3 +1,4 @@
+mod disk;
 mod tools;
 
 pub use tools::{Field, Item, Start, periods, sizes};
@@ -24,6 +25,7 @@ use crate::state::{self, State};
 use crate::t;
 use crate::theme::{self, Palette};
 use crate::thumbs;
+use crate::usage::{Folder, Junk, Why};
 use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
 use iced::futures::SinkExt;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
@@ -116,6 +118,8 @@ pub enum Dialog {
     Connect { address: String, user: String, password: String, refused: Option<Refused>, busy: bool },
     Unlock { drive: Drive, text: String, error: Option<String>, busy: bool },
     Overwrite(PathBuf),
+    /// What can be deleted to free space, and whether the user already said yes once.
+    Clean { found: Option<Arc<Vec<Junk>>>, chosen: HashSet<usize>, sure: bool },
     FolderIcon { paths: Vec<PathBuf>, filter: String },
     OpenWith { files: Vec<PathBuf>, apps: Vec<apps::App>, filter: String },
     Preferences,
@@ -219,6 +223,8 @@ pub struct Operation {
     pub speed: f32,
     sample: (Instant, u64),
     way: Way,
+    /// Paths that are different afterwards.
+    touched: Vec<PathBuf>,
     control: Arc<Control>,
 }
 
@@ -315,6 +321,10 @@ pub enum Message {
     SetIcons(String),
     /// Gives the folders of the dialog a picture: a name, nothing for an empty one, or the automatic one.
     SetFolderIcon(Option<&'static str>),
+    Counted { id: u64, tree: Arc<Folder>, space: Option<Space> },
+    Junk(Arc<Vec<Junk>>),
+    ChooseJunk(usize),
+    ChooseAllJunk(Why),
     Looked(Vec<(PathBuf, i64, Option<folders::Content>)>),
     SetOpacity(f32),
     SetSidebarOpacity(f32),
@@ -381,6 +391,9 @@ pub struct App {
     pub repo: Option<Arc<git::Repo>>,
     pub root_space: Option<Space>,
     pub chooser: Option<Chooser>,
+    pub usage: Option<disk::Usage>,
+    /// Opens the cleaning dialog as soon as everything is counted.
+    clean_next: bool,
     pending: Vec<Vec<Combo>>,
     conflicts: Vec<Dialog>,
     search_generation: Arc<AtomicU64>,
@@ -472,6 +485,8 @@ impl App {
             repo: None,
             root_space: None,
             chooser: start.chooser.map(Chooser::new),
+            usage: None,
+            clean_next: false,
             pending: Vec::new(),
             conflicts: Vec::new(),
             search_generation: Arc::default(),
@@ -550,7 +565,7 @@ impl App {
         config_dirs.sort();
         config_dirs.dedup();
         let files = match &self.tab().location {
-            Location::Dir(path) => path.clone(),
+            Location::Dir(path) | Location::Usage(path) => path.clone(),
             Location::Trash => places::xdg("XDG_DATA_HOME", ".local/share").join("Trash/info"),
             Location::Recent => self.state_file.parent().map(Path::to_path_buf).unwrap_or_default(),
         };
@@ -597,6 +612,9 @@ impl App {
         }
         if self.tab().location == Location::Trash {
             height -= BANNER;
+        }
+        if matches!(self.tab().location, Location::Usage(_)) {
+            height -= self.usage_height();
         }
         if self.tab().search.is_some() {
             height -= FILTERS;
@@ -729,6 +747,10 @@ impl App {
     }
 
     fn reload(&mut self) -> Task<Message> {
+        if let Location::Usage(path) = &self.tab().location {
+            let path = path.clone();
+            return self.reload_usage(path);
+        }
         let tab = self.tab_mut();
         tab.loading = true;
         let (id, location) = (tab.id, tab.location.clone());
@@ -790,16 +812,17 @@ impl App {
         target.push(here);
         self.direction = if back { -1.0 } else { 1.0 };
         let task = self.arrive(location, scroll);
-        if let Location::Dir(path) = came_from {
-            self.tab_mut().select_next.push(path);
+        if let Some(path) = came_from.folder() {
+            self.tab_mut().select_next.push(path.to_path_buf());
         }
         task
     }
 
     fn go_up(&mut self) -> Task<Message> {
-        let Some(path) = self.here() else { return Task::none() };
+        let location = &self.tab().location;
+        let Some(path) = location.folder().map(Path::to_path_buf) else { return Task::none() };
         let Some(parent) = path.parent() else { return Task::none() };
-        let task = self.go(Location::Dir(parent.to_path_buf()));
+        let task = self.go(location.beside(parent.to_path_buf()));
         self.direction = -1.0;
         self.tab_mut().select_next.push(path);
         task
@@ -808,7 +831,7 @@ impl App {
     fn can_swipe(&self, back: bool) -> bool {
         let tab = self.tab();
         if back {
-            !tab.back.is_empty() || tab.location.path().is_some_and(|p| p.parent().is_some())
+            !tab.back.is_empty() || tab.location.folder().is_some_and(|p| p.parent().is_some())
         } else {
             !tab.forward.is_empty()
         }
@@ -853,8 +876,9 @@ impl App {
     }
 
     fn arrange(&mut self) {
-        let hidden = self.hidden;
-        let folders_first = self.config.view.folders_first;
+        let usage = matches!(self.tab().location, Location::Usage(_));
+        let hidden = self.hidden || usage;
+        let folders_first = self.config.view.folders_first && !usage;
         let chooser = self.chooser.take();
         let tab = self.tab_mut();
         let at = |tab: &Tab, i: Option<usize>| i.and_then(|i| tab.shown.get(i)).map(|e| e.path.clone());
@@ -999,7 +1023,7 @@ impl App {
         self.old_menu.update(menu, self.menu.is_some());
         self.old_dialog.update(dialog, self.dialog.is_some());
         self.old_toast.update(toast, self.toast.is_some());
-        Task::batch([task, self.pump_thumbs(), self.pump_folders()])
+        Task::batch([task, self.pump_thumbs(), self.pump_folders(), self.pump_usage()])
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -1408,8 +1432,8 @@ impl App {
     fn open_path_bar(&mut self, text: Option<String>) -> Task<Message> {
         let select = text.is_none();
         let text = text.unwrap_or_else(|| match &self.tab().location {
-            Location::Dir(path) if path.parent().is_none() => "/".into(),
-            Location::Dir(path) => places::pretty(path) + "/",
+            Location::Dir(path) | Location::Usage(path) if path.parent().is_none() => "/".into(),
+            Location::Dir(path) | Location::Usage(path) => places::pretty(path) + "/",
             Location::Trash | Location::Recent => String::new(),
         });
         let edit = self.edit_path(text);
@@ -1683,6 +1707,11 @@ impl App {
         (tab.cursor, tab.anchor) = (Some(index), Some(index));
     }
 
+    /// Where opening a folder leads. Links are not counted, so they show their files.
+    fn inside(&self, entry: &Entry) -> Location {
+        if entry.link { Location::Dir(entry.path.clone()) } else { self.tab().location.beside(entry.path.clone()) }
+    }
+
     fn open_selection(&mut self, tab: bool) -> Task<Message> {
         let mut entries = self.selection();
         if entries.is_empty() && self.tab().search.is_some() {
@@ -1708,10 +1737,10 @@ impl App {
             }
         }
         if dirs.len() == 1 && !tab {
-            tasks.push(self.go(Location::Dir(dirs[0].path.clone())));
+            tasks.push(self.go(self.inside(&dirs[0])));
         } else {
             for dir in dirs.iter().take(30) {
-                tasks.push(self.open_tab(Location::Dir(dir.path.clone())));
+                tasks.push(self.open_tab(self.inside(dir)));
             }
         }
         Task::batch(tasks)
@@ -1852,7 +1881,7 @@ impl App {
             }
             Action::Compress => {
                 let entries = self.selection();
-                if entries.is_empty() || in_trash {
+                if entries.is_empty() || self.here().is_none() {
                     return Task::none();
                 }
                 let text = match entries.as_slice() {
@@ -1933,7 +1962,16 @@ impl App {
                 let text = self.tab().search.clone().unwrap_or_default();
                 self.open_search(text)
             }
-            Action::Reload => Task::batch([self.refresh_drives(), self.reload()]),
+            Action::Reload => {
+                let files = match &self.tab().location {
+                    Location::Usage(path) => {
+                        let path = path.clone();
+                        self.count_usage(path)
+                    }
+                    _ => self.reload(),
+                };
+                Task::batch([self.refresh_drives(), files])
+            }
             Action::Terminal => {
                 let Some(here) = self.here() else { return Task::none() };
                 let dir = match self.selection().as_slice() {
@@ -2042,6 +2080,7 @@ impl App {
                 self.dialog = None;
                 match std::fs::rename(&path, &target) {
                     Ok(()) => {
+                        self.touch([path.clone(), target.clone()]);
                         let moved = Undo::Moved(vec![(path, target.clone())]);
                         self.move_icons(Some(&moved));
                         self.record(moved);
@@ -2168,6 +2207,7 @@ impl App {
     fn start_as(&mut self, job: Job, way: Way) -> Task<Message> {
         let id = self.id();
         let control = Arc::new(Control::default());
+        let touched = self.note_job(&job);
         let pausable = match &job {
             Job::Copy { .. } | Job::Move { .. } | Job::Compress { .. } => true,
             Job::Extract { archives, .. } => {
@@ -2179,7 +2219,7 @@ impl App {
             Job::Copy { .. } => t!("Copying"),
             Job::Move { .. } => t!("Moving"),
             Job::Trash(_) => t!("Moving to trash"),
-            Job::Delete(_) | Job::Purge(_) => t!("Deleting"),
+            Job::Delete(_) | Job::Purge(_) | Job::Clean { .. } => t!("Deleting"),
             Job::Restore(_) => t!("Restoring"),
             Job::Extract { .. } => t!("Extracting"),
             Job::Compress { .. } => t!("Compressing"),
@@ -2200,6 +2240,7 @@ impl App {
             speed: 0.0,
             sample: (Instant::now(), 0),
             way,
+            touched,
             control: control.clone(),
         });
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
@@ -2249,7 +2290,10 @@ impl App {
             }
             ops::Event::Done { id, message, undo, errors, select } => {
                 let way = self.operations.iter().find(|o| o.id == id).map_or(Way::New, |o| o.way);
-                self.operations.retain(|o| o.id != id);
+                if let Some(at) = self.operations.iter().position(|o| o.id == id) {
+                    let op = self.operations.remove(at);
+                    self.touch(op.touched.into_iter().chain(select.iter().cloned()));
+                }
                 let has_undo = undo.is_some() && way == Way::New;
                 self.move_icons(undo.as_ref());
                 match (way, undo) {
@@ -2311,6 +2355,11 @@ impl App {
                     items.push(item(t!("Open"), Message::Go(location.clone())));
                     items.push(item(t!("Open in New Tab"), Message::GoIn(location.clone(), false)));
                     items.push(item(t!("Open in New Window"), Message::GoIn(location.clone(), true)));
+                    if let Location::Dir(path) = &location
+                        && self.chooser.is_none()
+                    {
+                        items.push(item(t!("Disk Usage"), Message::Go(Location::Usage(path.clone()))));
+                    }
                     if let Some(device) = device {
                         let usb = self.drives.iter().any(|d| d.device == device && d.disk.is_some());
                         items.push(MenuItem::Separator);
@@ -2402,8 +2451,7 @@ impl App {
                 let under = self.geometry().at(Point::new(at.x, at.y + tab.scroll)).map(|i| &tab.shown[i]);
                 match (under, &tab.location) {
                     (_, Location::Trash) => Spot::Trash,
-                    (None, Location::Recent) => return None,
-                    (Some(_), Location::Recent) => return None,
+                    (_, Location::Recent | Location::Usage(_)) => return None,
                     (Some(entry), _) if entry.dir && !paths.contains(&entry.path) => Spot::Dir(entry.path.clone()),
                     (_, Location::Dir(here)) => Spot::Dir(here.clone()),
                 }
@@ -2548,7 +2596,7 @@ impl App {
             Pointer::Press { button: mouse::Button::Middle, at, .. } => {
                 match geo.at(content(at)).map(|i| self.tab().shown[i].clone()) {
                     Some(entry) if entry.dir && entry.trash.is_none() => {
-                        self.open_tab(Location::Dir(entry.path.clone()))
+                        self.open_tab(self.inside(&entry))
                     }
                     _ => Task::none(),
                 }
@@ -2703,6 +2751,14 @@ impl App {
         if entries.is_empty() && self.tab().location == entry::Location::Recent {
             return self.actions(&[&[SelectAll]]);
         }
+        if matches!(self.tab().location, entry::Location::Usage(_)) {
+            let Some(first) = entries.first() else { return self.actions(&[&[Reload, Clean], &[SelectAll]]) };
+            let mut items = self.actions(&[&[Open, Preview, CopyPath]]);
+            items.insert(1, plain(t!("Show in Folder"), Message::GitShow(first.path.clone()), false));
+            items.push(MenuItem::Separator);
+            items.extend(self.actions(&[&[Trash, Delete], &[Properties]]));
+            return items;
+        }
         if entries.is_empty() {
             let mut items =
                 self.actions(&[&[NewFolder, NewFile], &[Paste, PasteLink, SelectAll], &[Terminal, Bookmark, CopyPath, FolderIcon]]);
@@ -2732,14 +2788,18 @@ impl App {
         items.push(self.item(Compress));
         items.extend(self.user_commands(true));
         items.push(MenuItem::Separator);
-        let last: &[Action] = if all_dirs { &[FolderIcon, Properties] } else { &[Properties] };
+        let last: &[Action] = match (one, all_dirs) {
+            (true, true) => &[FolderIcon, Usage, Properties],
+            (false, true) => &[FolderIcon, Properties],
+            _ => &[Properties],
+        };
         items.extend(self.actions(&[&[Trash, Delete], last]));
         items
     }
 
     fn main_menu(&self) -> Vec<MenuItem> {
         use Action::*;
-        let mut items = self.actions(&[&[NewWindow, NewTab], &[NewFolder, NewFile, Paste, Undo, Redo], &[Palette, Connect]]);
+        let mut items = self.actions(&[&[NewWindow, NewTab], &[NewFolder, NewFile, Paste, Undo, Redo], &[Palette, Connect, Usage, Clean]]);
         items.push(MenuItem::Separator);
         items.push(self.checked(ToggleHidden, self.hidden));
         items.push(self.checked(ToggleSidebar, self.sidebar));

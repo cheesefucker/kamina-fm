@@ -19,6 +19,8 @@ pub enum Job {
     Move { items: Vec<PathBuf>, dest: PathBuf },
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
+    /// Deletes what is not needed, and empties the trash of the user if that is wanted.
+    Clean { paths: Vec<PathBuf>, trash: bool },
     Restore(Vec<trash::TrashItem>),
     Purge(Vec<trash::TrashItem>),
     Extract { archives: Vec<PathBuf>, dest: PathBuf },
@@ -586,6 +588,32 @@ pub fn run(id: u64, job: Job, control: Arc<Control>, send: &dyn Fn(Event)) {
         Job::Delete(paths) => {
             let ok = run.each(&paths, |p| remove(p).map_err(|e| e.to_string()));
             (summary(ok.len(), |n| t!("Deleted {}", n)), None)
+        }
+        Job::Clean { paths, trash } => {
+            let mut freed = 0;
+            if trash {
+                let own = crate::usage::trash_dir();
+                let size = footprint(&own);
+                let emptied = trash::os_limited::list().and_then(|mut items| {
+                    items.retain(|i| Path::new(&i.id).starts_with(&own));
+                    trash::os_limited::purge_all(items)
+                });
+                if let Err(e) = emptied {
+                    run.errors.push(trash_error(&e));
+                }
+                freed += size.saturating_sub(footprint(&own));
+            }
+            run.each(&paths, |path| {
+                let size = footprint(path);
+                let result = match remove(path) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+                    _ => Ok(()),
+                };
+                freed += size.saturating_sub(footprint(path));
+                result
+            });
+            let message = if freed > 0 { t!("Freed {}", crate::entry::human_size(freed)) } else { String::new() };
+            (message, None)
         }
         Job::Restore(items) => {
             let number = items.len();

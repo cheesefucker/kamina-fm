@@ -47,6 +47,8 @@ actions! {
     SearchContents "search-contents" "Search in File Contents" "Navigation" ["ctrl+shift+f"];
     Jump "jump" "Go to Frequent Folder" "Navigation" ["ctrl+j"];
     Recent "recent" "Recent Files" "Navigation" [];
+    Usage "disk-usage" "Disk Usage" "Navigation" ["ctrl+u"];
+    Clean "clean-up" "Clean Up…" "Navigation" [];
     Connect "connect" "Connect to Server…" "Navigation" [];
     Reload "reload" "Reload" "Navigation" ["f5", "ctrl+r"];
     Terminal "terminal" "Open Terminal Here" "Navigation" ["f4", "ctrl+."];

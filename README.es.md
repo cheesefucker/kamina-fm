@@ -43,6 +43,7 @@ Kamina también puede:
 - mostrar la velocidad y el tiempo restante al copiar, pausar la copia y comprobar antes el espacio;
 - recordar la vista de cada carpeta, las carpetas frecuentes, los archivos recientes y las pestañas;
 - poner dibujos en las carpetas según su nombre y contenido, con más de 600 para elegir a mano;
+- mostrar qué ocupa espacio en el disco (`Ctrl+U`) y limpiar cachés, archivos de compilación, la papelera y archivos grandes;
 - marcar los archivos cambiados en repositorios Git y mostrar la rama, los cambios, los commits y las ramas (`Ctrl+G`);
 - mostrar las descargas del navegador y ser la ventana para elegir archivos en otros programas.
 
@@ -122,6 +123,7 @@ Desde entonces Kamina abre las carpetas, responde a «Mostrar en la carpeta» y 
 | `Espacio` | Vista rápida; las flechas pasan de archivo |
 | `Ctrl+Shift+P` | Buscar cualquier comando |
 | `Ctrl+J` | Ir a una carpeta frecuente |
+| `Ctrl+U` | Mostrar qué ocupa espacio |
 | `Ctrl+Shift+F` | Buscar dentro de los archivos |
 | `F2` | Renombrar uno o varios archivos |
 | `Ctrl+Shift+D` / `Ctrl+M` | Duplicar / crear enlace |

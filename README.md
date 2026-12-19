@@ -43,6 +43,7 @@ Kamina can also:
 - show the speed and time left of a copy, pause it, and check for free space beforehand;
 - remember the view of single folders, frequent folders, recent files and tabs;
 - put pictures on folders by their names and contents, with over 600 to choose from by hand;
+- show what takes up space on a drive (`Ctrl+U`) and clean up caches, build files, the trash and large files;
 - mark changed files in Git repositories and show the branch, changes, commits and branches (`Ctrl+G`);
 - show downloads from a browser and be the window where other programs choose files.
 
@@ -122,6 +123,7 @@ Kamina then opens folders, answers "Show in folder" and chooses files for progra
 | `Space` | Quick look; the arrows step through files |
 | `Ctrl+Shift+P` | Find any command |
 | `Ctrl+J` | Go to a frequent folder |
+| `Ctrl+U` | Show what takes up space |
 | `Ctrl+Shift+F` | Search inside files |
 | `F2` | Rename one or many files |
 | `Ctrl+Shift+D` / `Ctrl+M` | Duplicate / create a link |

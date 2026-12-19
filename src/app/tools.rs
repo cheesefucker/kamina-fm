@@ -203,6 +203,7 @@ impl App {
             Location::Dir(path) => self.state.views.get(path).copied(),
             Location::Trash => None,
             Location::Recent => Some(recent),
+            Location::Usage(_) => Some(state::View { sort: Sort::Size, ..recent }),
         };
         let tab = self.tab_mut();
         let now = state::View { mode: tab.mode, sort: tab.sort, descending: tab.descending };
@@ -415,6 +416,8 @@ impl App {
                 )
             }
             Action::Recent => self.go(Location::Recent),
+            Action::Usage => self.toggle_usage(),
+            Action::Clean => self.clean(),
             Action::Connect => {
                 self.dialog = Some(Dialog::Connect {
                     address: String::new(),
@@ -491,6 +494,19 @@ impl App {
                 });
                 let items = items.collect();
                 self.show_items(items, true)
+            }
+            Message::Counted { id, tree, space } => self.counted(id, tree, space),
+            Message::Junk(list) => {
+                self.found_junk(list);
+                Task::none()
+            }
+            Message::ChooseJunk(index) => {
+                self.choose_junk(index);
+                Task::none()
+            }
+            Message::ChooseAllJunk(why) => {
+                self.choose_all_junk(why);
+                Task::none()
             }
             Message::Looked(list) => {
                 self.folders.learn(list);
@@ -781,6 +797,7 @@ impl App {
                 }
                 background(move || places::unlock(&drive.device, &text), Message::Unlocked)
             }
+            Dialog::Clean { .. } => self.submit_clean(),
             Dialog::Overwrite(path) => self.answer_chooser(vec![path]),
             Dialog::FolderIcon { filter, .. } => {
                 let first = folders::matching(&filter).first().copied().filter(|_| !filter.trim().is_empty());
