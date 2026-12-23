@@ -81,7 +81,7 @@ impl Palette {
 
     pub fn border(&self) -> Color {
         if self.lines {
-            return mix(self.background, self.folder, 0.42);
+            return mix(self.background, self.text, 0.17);
         }
         alpha(self.text, if self.is_dark() { 0.09 } else { 0.13 })
     }
@@ -175,7 +175,8 @@ fn chili(text: &str) -> Option<Palette> {
         sidebar: color("surface")?,
         surface: color("surfaceBright")?,
         text: color("onSurface")?,
-        muted: color("onSurfaceVariant")?,
+        // Older shells have no quiet color without a hue.
+        muted: color("muted").or_else(|| color("onSurfaceVariant"))?,
         accent: color("primary")?,
         on_accent: color("onPrimary")?,
         folder: color("secondary")?,
@@ -202,15 +203,15 @@ pub fn follows_shell(id: &str) -> bool {
 }
 
 /// All themes, with the one of chili-shell if it is there.
-/// The file `chili.toml` is written by chili-shell itself, so what the shell says now goes first.
+/// The file `chili.toml` is written by chili-shell itself, so the colors it has now go first,
+/// and the file tells whether there are lines and a grain.
 pub fn available(dir: &Path) -> (Vec<Palette>, Vec<String>) {
     let (mut themes, errors) = load_all(dir);
     let theme = std::fs::read_to_string(chili_file()).ok().and_then(|text| chili(&text));
     match (themes.iter_mut().find(|t| t.id == "chili"), theme) {
-        (Some(old), Some(theme)) => *old = theme,
-        (Some(old), None) => (old.lines, old.grain) = (true, true),
+        (Some(old), Some(theme)) => *old = Palette { lines: old.lines, grain: old.grain, ..theme },
         (None, Some(theme)) => themes.push(theme),
-        (None, None) => {}
+        (_, None) => {}
     }
     (themes, errors)
 }
@@ -317,6 +318,9 @@ mod tests {
         let theme = chili(&text).unwrap();
         assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#ff8073".into(), "#0b0b0c".into()));
         assert!(theme.lines && theme.grain && theme.round(1000.0) == 8.0);
+        assert_eq!(to_hex(theme.muted), "#0b0b0c");
+        let newer = text.replacen("{\"surface\"", "{\"muted\": \"9695a3\", \"surface\"", 1);
+        assert_eq!(to_hex(chili(&newer).unwrap().muted), "#9695a3");
         assert!(chili("{\"colours\": {}}").is_none() && chili("{").is_none());
     }
 
