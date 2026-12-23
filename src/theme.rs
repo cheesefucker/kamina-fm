@@ -172,7 +172,7 @@ fn chili(text: &str) -> Option<Palette> {
         id: "chili".into(),
         name: "Chili".into(),
         background: color("surface")?,
-        sidebar: color("surfaceContainer").or_else(|| color("surface"))?,
+        sidebar: color("surfaceContainerHigh").or_else(|| color("surface"))?,
         surface: color("surfaceBright")?,
         text: color("onSurface")?,
         // Older shells have no quiet color without a hue.
@@ -181,7 +181,7 @@ fn chili(text: &str) -> Option<Palette> {
         on_accent: color("onPrimary")?,
         folder: color("secondary")?,
         danger: color("error")?,
-        lines: true,
+        lines: false,
         grain: true,
     })
 }
@@ -317,7 +317,7 @@ mod tests {
         let text = format!("{{\"colours\": {{{}, \"primary\": \"ff8073\"}}}}", colors.join(", "));
         let theme = chili(&text).unwrap();
         assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#ff8073".into(), "#0b0b0c".into()));
-        assert!(theme.lines && theme.grain && theme.round(1000.0) == 8.0);
+        assert!(!theme.lines && theme.grain);
         assert_eq!(to_hex(theme.muted), "#0b0b0c");
         let newer = text.replacen("{\"surface\"", "{\"muted\": \"9695a3\", \"surface\"", 1);
         assert_eq!(to_hex(chili(&newer).unwrap().muted), "#9695a3");

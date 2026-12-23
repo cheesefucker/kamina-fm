@@ -1,5 +1,5 @@
 use iced::advanced::widget::Tree;
-use crate::grain::{self, Place, TILE};
+use crate::grain::{self, TILE};
 use iced::advanced::image::{FilterMethod, Image, Renderer as _};
 use iced::advanced::{Layout, Renderer as _, Widget, layout, mouse, renderer};
 use iced::{Border, Color, Element, Length, Padding, Rectangle, Size};
@@ -24,8 +24,8 @@ struct Grain {
 }
 
 impl Grain {
-    /// Covers an area. The squares are counted from the corner of the whole, so areas fit together.
-    fn draw(self, renderer: &mut iced::Renderer, place: Place, whole: Rectangle, area: Rectangle) {
+    /// Covers an area. The squares are counted from the corner of the whole, so they stay where they are.
+    fn draw(self, renderer: &mut iced::Renderer, whole: Rectangle, area: Rectangle) {
         if area.width <= 0.0 || area.height <= 0.0 {
             return;
         }
@@ -40,7 +40,7 @@ impl Grain {
                         width: side,
                         height: side,
                     };
-                    let handle = grain::tile(place, self.dots, self.noise, column, row);
+                    let handle = grain::tile(self.dots, self.noise, column, row);
                     let image = Image::new(handle).filter_method(FilterMethod::Nearest).opacity(self.opacity);
                     renderer.draw_image(image, bounds, area);
                 }
@@ -60,7 +60,7 @@ impl Frame {
         Self { line, ..self }
     }
 
-    /// Puts a texture on both colors, not the same one.
+    /// Puts a texture in the hole.
     pub fn grain(self, dots: Color, noise: Color, opacity: f32) -> Self {
         Self { grain: Some(Grain { dots, noise, opacity }), ..self }
     }
@@ -126,19 +126,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Frame {
             renderer.fill_quad(quad, self.inside);
         });
         if let Some(grain) = self.grain {
-            let hole = line.bounds;
-            let (right, bottom) = (hole.x + hole.width, hole.y + hole.height);
-            let part = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width, height };
-            let around = [
-                part(bounds.x, bounds.y, bounds.width, hole.y - bounds.y),
-                part(bounds.x, bottom, bounds.width, bounds.y + bounds.height - bottom),
-                part(bounds.x, hole.y, hole.x - bounds.x, hole.height),
-                part(right, hole.y, bounds.x + bounds.width - right, hole.height),
-            ];
-            grain.draw(renderer, Place::Files, bounds, hole);
-            for area in around {
-                grain.draw(renderer, Place::Frame, bounds, area);
-            }
+            grain.draw(renderer, bounds, line.bounds);
         }
         if self.line.a > 0.0 {
             renderer.with_layer(bounds, |renderer| renderer.fill_quad(line, Color::TRANSPARENT));
