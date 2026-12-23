@@ -60,6 +60,8 @@ impl Gesture {
 pub struct Hit<'a, Message> {
     content: Element<'a, Message>,
     on_event: Box<dyn Fn(Pointer) -> Option<Message> + 'a>,
+    /// Whether presses that the content took are reported as well.
+    all: bool,
 }
 
 thread_local! {
@@ -84,7 +86,15 @@ pub fn hit<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     on_event: impl Fn(Pointer) -> Option<Message> + 'a,
 ) -> Element<'a, Message> {
-    Element::new(Hit { content: content.into(), on_event: Box::new(on_event) })
+    Element::new(Hit { content: content.into(), on_event: Box::new(on_event), all: false })
+}
+
+/// Also hears presses of a button inside, which keeps them for itself otherwise.
+pub fn hit_button<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_event: impl Fn(Pointer) -> Option<Message> + 'a,
+) -> Element<'a, Message> {
+    Element::new(Hit { content: content.into(), on_event: Box::new(on_event), all: true })
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hit<'_, Message> {
@@ -199,14 +209,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hit<'_, Message> 
                 send(Pointer::Leave);
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) if over => {
-                if shell.is_event_captured() {
+                if shell.is_event_captured() && !self.all {
                     return;
                 }
                 let Some(position) = cursor.position() else { return };
                 let click = mouse::Click::new(position, *button, state.click);
                 let double = click.kind() == mouse::click::Kind::Double;
                 state.click = Some(click);
-                state.held = *button == mouse::Button::Left;
+                state.held = matches!(*button, mouse::Button::Left | crate::touch::HOLD);
                 let sent = match (self.on_event)(Pointer::Press {
                     button: *button,
                     at: position - offset,

@@ -8,7 +8,7 @@ use crate::archive::{self, Format};
 use crate::chooser::Chooser;
 use crate::clip::{self, Clip};
 use crate::config::{self, Config, Mode, Sort};
-use crate::dnd::{self, Input};
+use crate::dnd;
 use crate::entry::{self, Entry, Filter, Location};
 use crate::folders::{self, Folders};
 use crate::geometry::Geometry;
@@ -25,13 +25,14 @@ use crate::state::{self, State};
 use crate::t;
 use crate::theme::{self, Palette};
 use crate::thumbs;
+use crate::touch::{HOLD, Input, Source};
 use crate::usage::{Folder, Junk, Why};
 use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
 use iced::futures::SinkExt;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{image, operation};
 use iced::{Animation, Point, Rectangle, Size, Subscription, Task, event, mouse, window};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,6 +49,10 @@ pub const FILTERS: f32 = 44.0;
 pub const CHOOSER: f32 = 60.0;
 /// The line about the Git repository.
 pub const GIT: f32 = 42.0;
+/// The bar with what can be done to the selected files, for fingers.
+pub const DEEDS: f32 = 76.0;
+/// Windows below this width show the sidebar only over the files.
+const NARROW: f32 = 620.0;
 /// Space between the files and the edges of the window.
 pub const GAP: f32 = 8.0;
 pub const PATH_INPUT: &str = "path";
@@ -147,9 +152,21 @@ pub struct Menu {
 
 pub enum Drag {
     None,
-    Pressed { from: Point, index: usize, single: bool },
+    Pressed { from: Point, index: usize, tap: Tap },
     Items { paths: Vec<PathBuf>, at: Point, target: Option<usize> },
     Band { from: Point, to: Point, base: HashSet<PathBuf> },
+}
+
+/// What happens to a pressed file if it is let go where it was.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tap {
+    Nothing,
+    Select,
+    Open,
+    /// Adds the file to the selection, or takes it out.
+    Toggle,
+    /// Opens the menu at this place of the window.
+    Menu(Point),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +351,16 @@ pub enum Message {
     CloseToast,
     UndoLast,
     Restore,
+    /// The computer became a tablet, or a laptop again.
+    Tablet(bool),
+    Pinch(f32),
+    /// The compositor took the fingers away in the middle of something.
+    TouchLost,
+    Deselect,
+    /// The menu for the selected files, from the bar below them.
+    More,
+    /// Does not offer to paste any more.
+    NoPaste,
     Nothing,
 }
 
@@ -368,6 +395,15 @@ pub struct App {
     pub incoming: Option<Incoming>,
     outgoing: Option<Vec<PathBuf>>,
     pub inputs: RefCell<Vec<Input>>,
+    pub source: Cell<Source>,
+    /// What chili-shell says about the computer.
+    tablet: bool,
+    /// Taps add files to the selection instead of opening them.
+    pub selecting: bool,
+    /// Offers to put the copied files here.
+    pub pasting: bool,
+    /// The sidebar lies over the files of a narrow window.
+    pub drawer: bool,
     received: Vec<PathBuf>,
     /// Changes whenever the file view shows something else, with the side it comes from.
     pub scene: (u64, f32),
@@ -375,6 +411,8 @@ pub struct App {
     sidebar_motion: Animation<bool>,
     now: Instant,
     zoom_rest: f32,
+    /// The size of the icons between two of its steps.
+    pinched: Option<f32>,
     format: Format,
     pub user_dirs: Vec<UserDir>,
     pub bookmarks: Vec<Bookmark>,
@@ -464,11 +502,17 @@ impl App {
             incoming: None,
             outgoing: None,
             inputs: RefCell::default(),
+            source: Cell::default(),
+            tablet: false,
+            selecting: false,
+            pasting: false,
+            drawer: false,
             received: Vec::new(),
             scene: (0, 0.0),
             direction: 0.0,
             now: Instant::now(),
             zoom_rest: 0.0,
+            pinched: None,
             format: Format::Zip,
             user_dirs,
             bookmarks: places::bookmarks(),
@@ -583,6 +627,7 @@ impl App {
         Subscription::batch([
             event::listen_with(listen),
             Subscription::run(dnd::events),
+            Subscription::run(crate::shell::events),
             frames,
             swipe,
             Subscription::run_with((false, files), watch),
@@ -591,14 +636,60 @@ impl App {
     }
 
     pub fn sidebar_visible(&self) -> bool {
-        self.sidebar && self.size.width >= 620.0
+        self.sidebar && !self.narrow()
     }
 
     pub fn sidebar_width(&self) -> f32 {
-        if self.size.width < 620.0 {
+        if self.narrow() {
             return 0.0;
         }
         (self.config.sidebar.width * self.sidebar_motion.interpolate(0.0, 1.0, self.now)).round()
+    }
+
+    pub fn narrow(&self) -> bool {
+        self.size.width < NARROW
+    }
+
+    /// Whether everything is large enough for fingers.
+    pub fn large(&self) -> bool {
+        match self.config.window.touch {
+            config::AutoBool::Set(on) => on,
+            config::AutoBool::Auto(_) => self.tablet,
+        }
+    }
+
+    /// The first size for a mouse, the second one for fingers.
+    pub fn fit(&self, mouse: f32, finger: f32) -> f32 {
+        if self.large() { finger } else { mouse }
+    }
+
+    pub fn header(&self) -> f32 {
+        self.fit(HEADER, 68.0)
+    }
+
+    pub fn tabs_height(&self) -> f32 {
+        self.fit(TABS, 56.0)
+    }
+
+    pub fn list_head(&self) -> f32 {
+        self.fit(LIST_HEAD, 48.0)
+    }
+
+    pub fn filters_height(&self) -> f32 {
+        self.fit(FILTERS, 60.0)
+    }
+
+    pub fn git_height(&self) -> f32 {
+        self.fit(GIT, 56.0)
+    }
+
+    pub fn menu_row(&self) -> f32 {
+        self.fit((self.line() * 1.8).round(), (self.line() * 2.6).round().max(48.0))
+    }
+
+    /// Whether the bar with what can be done to files is there.
+    pub fn deeds(&self) -> bool {
+        self.chooser.is_none() && self.large() && (self.selecting || (self.pasting && self.here().is_some()))
     }
 
     pub fn line(&self) -> f32 {
@@ -606,9 +697,9 @@ impl App {
     }
 
     pub fn pane_size(&self) -> Size {
-        let mut height = self.size.height - HEADER - GAP;
+        let mut height = self.size.height - self.header() - GAP;
         if self.tabs.len() > 1 {
-            height -= TABS;
+            height -= self.tabs_height();
         }
         if self.tab().location == Location::Trash {
             height -= BANNER;
@@ -617,11 +708,11 @@ impl App {
             height -= self.usage_height();
         }
         if self.tab().search.is_some() {
-            height -= FILTERS;
+            height -= self.filters_height();
         }
         height -= self.foot();
         if self.tab().mode == Mode::List {
-            height -= LIST_HEAD;
+            height -= self.list_head();
         }
         Size::new((self.size.width - self.sidebar_width() - 2.0 * GAP).max(50.0), height.max(50.0))
     }
@@ -629,8 +720,9 @@ impl App {
     /// Height of the bar below the files.
     pub fn foot(&self) -> f32 {
         match (&self.chooser, &self.repo) {
-            (Some(_), _) => CHOOSER,
-            (None, Some(_)) => GIT,
+            (Some(_), _) => self.fit(CHOOSER, 72.0),
+            (None, _) if self.deeds() => DEEDS,
+            (None, Some(_)) => self.git_height(),
             (None, None) => 0.0,
         }
     }
@@ -648,7 +740,10 @@ impl App {
                 let label = crate::view::label_width(self.config.font.size);
                 Geometry::grid(self.pane_size(), self.zoom, label, self.line(), count)
             },
-            Mode::List => Geometry::list(self.pane_size(), (self.line() * 2.1).round(), count),
+            Mode::List => {
+                let row = self.fit((self.line() * 2.1).round(), (self.line() * 3.0).round().max(56.0));
+                Geometry::list(self.pane_size(), row, count)
+            },
         }
     }
 
@@ -723,6 +818,8 @@ impl App {
     }
 
     fn switch(&mut self, index: usize) -> Task<Message> {
+        self.selecting = false;
+        self.drawer = false;
         self.active = index.min(self.tabs.len() - 1);
         self.hovered = None;
         self.path_edit = None;
@@ -770,6 +867,8 @@ impl App {
         self.path_edit = None;
         self.hovered = None;
         self.drag = Drag::None;
+        self.selecting = false;
+        self.drawer = false;
         let tab = self.tab_mut();
         tab.location = location;
         tab.search = None;
@@ -789,6 +888,7 @@ impl App {
     }
 
     pub fn go(&mut self, location: Location) -> Task<Message> {
+        self.drawer = false;
         if location == self.tab().location {
             self.path_edit = None;
             let closing = self.close_search();
@@ -826,6 +926,34 @@ impl App {
         self.direction = -1.0;
         self.tab_mut().select_next.push(path);
         task
+    }
+
+    /// The way back of a tablet: closes what is on top, and only then leaves the folder.
+    fn retreat(&mut self) -> Task<Message> {
+        if self.dialog.is_some() {
+            return self.close_dialog();
+        }
+        if self.menu.take().is_some() || std::mem::take(&mut self.drawer) || self.path_edit.take().is_some() {
+            return Task::none();
+        }
+        if self.tab().search.is_some() {
+            return self.close_search();
+        }
+        if self.selecting {
+            self.tab_mut().selected.clear();
+            return Task::none();
+        }
+        if self.tab().back.is_empty() { self.go_up() } else { self.step(true) }
+    }
+
+    /// Keeps the same files in sight after their places changed.
+    fn keep_place(&mut self, old: Geometry) -> Task<Message> {
+        let scroll = self.geometry().same_place(&old, self.tab().scroll);
+        if (scroll - self.tab().scroll).abs() < 0.5 {
+            return Task::none();
+        }
+        self.tab_mut().scroll = scroll;
+        self.scroll_to(scroll)
     }
 
     fn can_swipe(&self, back: bool) -> bool {
@@ -1019,6 +1147,9 @@ impl App {
         if let Some(selected) = selected {
             self.follow_selection(&selected);
         }
+        if self.tab().selected.is_empty() || !self.large() {
+            self.selecting = false;
+        }
         self.answer_drag();
         self.old_menu.update(menu, self.menu.is_some());
         self.old_dialog.update(dialog, self.dialog.is_some());
@@ -1059,9 +1190,49 @@ impl App {
                 self.start(Job::Copy { items: paths, dest })
             }
             Message::Resized(size) => {
+                let old = self.geometry();
                 self.size = size;
                 self.menu = None;
                 self.hovered = None;
+                self.drawer &= self.narrow();
+                self.keep_place(old)
+            }
+            Message::Tablet(on) => {
+                let old = self.geometry();
+                self.tablet = on;
+                self.menu = None;
+                self.keep_place(old)
+            }
+            Message::Pinch(factor) => {
+                if self.tab().mode != Mode::Grid || self.dialog.is_some() || self.menu.is_some() || self.drawer {
+                    return Task::none();
+                }
+                let old = self.geometry();
+                let from = self.pinched.filter(|size| (size - self.zoom).abs() <= 2.0).unwrap_or(self.zoom);
+                self.pinched = Some((from * factor).clamp(config::ICON_MIN, config::ICON_MAX));
+                // Every size of an icon is drawn anew, so there are not too many of them.
+                self.zoom = self.pinched.map_or(self.zoom, |size| (size / 4.0).round() * 4.0);
+                self.hovered = None;
+                self.keep_place(old)
+            }
+            Message::TouchLost => {
+                crate::hit::release();
+                self.drag = Drag::None;
+                self.swipe = None;
+                self.over = None;
+                Task::none()
+            }
+            Message::Deselect => {
+                self.tab_mut().selected.clear();
+                Task::none()
+            }
+            Message::NoPaste => {
+                self.pasting = false;
+                Task::none()
+            }
+            Message::More => {
+                let at = Point::new(self.size.width, self.size.height - DEEDS);
+                self.menu = Some(Menu { at, items: self.context_menu() });
                 Task::none()
             }
             Message::Focused => {
@@ -1237,7 +1408,9 @@ impl App {
                 Task::none()
             }
             Message::SwipeCheck => {
-                if self.swipe.as_ref().is_some_and(|s| s.last.elapsed() > SWIPE_TIMEOUT) {
+                // The end of a finger is always reported.
+                let finger = self.source.get() == Source::Finger;
+                if !finger && self.swipe.as_ref().is_some_and(|s| s.last.elapsed() > SWIPE_TIMEOUT) {
                     return self.end_swipe();
                 }
                 Task::none()
@@ -1287,11 +1460,11 @@ impl App {
             }
             Message::MainMenu => {
                 let right = if self.sidebar_visible() { self.sidebar_width() } else { self.size.width };
-                self.menu = Some(Menu { at: Point::new(right - 260.0, HEADER - 4.0), items: self.main_menu() });
+                self.menu = Some(Menu { at: Point::new(right - 260.0, self.header() - 4.0), items: self.main_menu() });
                 Task::none()
             }
             Message::ViewMenu => {
-                let at = Point::new(self.size.width - 270.0, HEADER - 4.0);
+                let at = Point::new(self.size.width - 270.0, self.header() - 4.0);
                 self.menu = Some(Menu { at, items: self.view_menu() });
                 Task::none()
             }
@@ -1542,6 +1715,12 @@ impl App {
         text: Option<String>,
         captured: bool,
     ) -> Task<Message> {
+        // What chili-shell sends for a swipe from the side of the screen.
+        match named {
+            Some(Named::BrowserBack) => return self.retreat(),
+            Some(Named::BrowserForward) if self.dialog.is_none() => return self.step(false),
+            _ => {}
+        }
         let escape = named == Some(Named::Escape);
         if !matches!(self.drag, Drag::None) && escape {
             self.drag = Drag::None;
@@ -1558,6 +1737,9 @@ impl App {
             };
         }
         if self.menu.take().is_some() && escape {
+            return Task::none();
+        }
+        if escape && std::mem::take(&mut self.drawer) {
             return Task::none();
         }
         if let Some(edit) = &mut self.path_edit {
@@ -1698,6 +1880,15 @@ impl App {
         (tab.cursor, tab.anchor) = (Some(index), Some(anchor));
     }
 
+    /// Makes sure that a file is selected, together with the others while several are chosen.
+    fn take(&mut self, index: usize) {
+        let tab = self.tab();
+        if tab.shown.get(index).is_none_or(|entry| tab.selected.contains(&entry.path)) {
+            return;
+        }
+        if self.selecting { self.toggle(index) } else { self.select_only(index) }
+    }
+
     fn toggle(&mut self, index: usize) {
         let tab = self.tab_mut();
         let path = tab.shown[index].path.clone();
@@ -1753,6 +1944,8 @@ impl App {
         }
         let clip = Clip { paths, cut };
         self.clip = Some(clip.clone());
+        self.selecting = false;
+        self.pasting = true;
         background(move || clip::write(&clip), |_| Message::Nothing)
     }
 
@@ -1804,6 +1997,7 @@ impl App {
             Action::Cut => self.copy(true),
             Action::Paste | Action::PasteLink => {
                 let Some(dest) = self.here() else { return Task::none() };
+                self.pasting = false;
                 let link = action == Action::PasteLink;
                 background(clip::read, move |found| match found {
                     clip::Found::Files(clip) => {
@@ -2036,6 +2230,10 @@ impl App {
             Action::ToggleHidden => {
                 self.hidden = !self.hidden;
                 self.arrange();
+                Task::none()
+            }
+            Action::ToggleSidebar if self.narrow() => {
+                self.drawer = !self.drawer;
                 Task::none()
             }
             Action::ToggleSidebar => {
@@ -2335,7 +2533,7 @@ impl App {
             }
             (mouse::Button::Left, None) => self.go(location),
             (mouse::Button::Middle, None) => self.open_tab(location),
-            (mouse::Button::Right, unmounted) => {
+            (mouse::Button::Right | HOLD, unmounted) => {
                 let item = |label: &str, message| MenuItem::Entry {
                     label: label.into(),
                     hint: None,
@@ -2428,6 +2626,7 @@ impl App {
                 }
             }
             dnd::Event::Ended => self.outgoing = None,
+            dnd::Event::Pen(pen) => self.inputs.borrow_mut().push(Input::Pen(pen)),
         }
     }
 
@@ -2512,6 +2711,10 @@ impl App {
 
     /// Lets the compositor carry the selected files, so they can be dropped anywhere.
     fn drag_out(&mut self, index: usize) -> bool {
+        // Tests have no window, but one of them has a compositor.
+        if cfg!(test) {
+            return false;
+        }
         let paths = self.selected_paths();
         let Some(entry) = self.tab().shown.get(index) else { return false };
         let thumb = self.thumbs.get(&(entry.path.clone(), entry.mtime)).cloned().flatten();
@@ -2565,7 +2768,14 @@ impl App {
                 self.path_edit = None;
                 let point = content(at);
                 let single = self.config.view.single_click;
+                let source = self.source.get();
+                // Nobody double-clicks with a finger, nor with the pen of a tablet.
+                let direct = source == Source::Finger || (source == Source::Pen && self.large());
                 let Some(index) = geo.at(point) else {
+                    if source == Source::Finger {
+                        self.tab_mut().selected.clear();
+                        return Task::none();
+                    }
                     if !self.mods.control() && !self.mods.shift() {
                         self.tab_mut().selected.clear();
                     }
@@ -2582,6 +2792,18 @@ impl App {
                     return Task::none();
                 }
                 let already = self.tab().selected.contains(&self.tab().shown[index].path);
+                if direct {
+                    let file = !self.tab().shown[index].dir;
+                    let tap = match &self.chooser {
+                        // The button of the dialog gives the files away, not a tap.
+                        Some(chooser) if file && chooser.request.multiple => Tap::Toggle,
+                        Some(_) if file => Tap::Select,
+                        _ if self.selecting => Tap::Toggle,
+                        _ => Tap::Open,
+                    };
+                    self.drag = Drag::Pressed { from: point, index, tap };
+                    return Task::none();
+                }
                 if double && !single && already {
                     self.drag = Drag::None;
                     self.select_only(index);
@@ -2590,7 +2812,24 @@ impl App {
                 if !already {
                     self.select_only(index);
                 }
-                self.drag = Drag::Pressed { from: point, index, single: already || single };
+                let tap = if single { Tap::Open } else if already { Tap::Select } else { Tap::Nothing };
+                self.drag = Drag::Pressed { from: point, index, tap };
+                Task::none()
+            }
+            Pointer::Press { button: HOLD, at, window, .. } => {
+                self.path_edit = None;
+                let point = content(at);
+                let Some(index) = geo.at(point) else {
+                    // A pen that drew a frame around files and rests now is not done yet.
+                    self.drag = Drag::None;
+                    self.tab_mut().selected.clear();
+                    self.menu = Some(Menu { at: window, items: self.context_menu() });
+                    return Task::none();
+                };
+                self.take(index);
+                self.selecting = self.large();
+                let tap = if self.large() { Tap::Nothing } else { Tap::Menu(window) };
+                self.drag = Drag::Pressed { from: point, index, tap };
                 Task::none()
             }
             Pointer::Press { button: mouse::Button::Middle, at, .. } => {
@@ -2620,10 +2859,12 @@ impl App {
             Pointer::Move(at) => {
                 let point = content(at);
                 let inside = Rectangle::with_size(geo.view).contains(at);
+                let slack = if self.source.get() == Source::Finger { 14.0 } else { 6.0 };
                 let under = if inside { geo.at(point) } else { None };
                 match &mut self.drag {
-                    Drag::Pressed { from, index, .. } if from.distance(point) > 6.0 => {
+                    Drag::Pressed { from, index, .. } if from.distance(point) > slack => {
                         let index = *index;
+                        self.take(index);
                         if self.tab().location != Location::Trash && !self.drag_out(index) {
                             self.drag = Drag::Items { paths: self.selected_paths(), at, target: None };
                         }
@@ -2653,9 +2894,28 @@ impl App {
                 let target = self.drop_target(under);
                 self.over = None;
                 match std::mem::replace(&mut self.drag, Drag::None) {
-                    Drag::Pressed { index, single: true, .. } if index < self.tab().shown.len() => {
-                        self.select_only(index);
-                        if self.config.view.single_click { self.open_selection(false) } else { Task::none() }
+                    Drag::Pressed { index, tap, .. } if index < self.tab().shown.len() => match tap {
+                        Tap::Nothing => Task::none(),
+                        Tap::Select => {
+                            self.select_only(index);
+                            Task::none()
+                        }
+                        Tap::Open => {
+                            self.select_only(index);
+                            self.open_selection(false)
+                        }
+                        Tap::Toggle => {
+                            self.toggle(index);
+                            Task::none()
+                        }
+                        Tap::Menu(at) => {
+                            self.menu = Some(Menu { at, items: self.context_menu() });
+                            Task::none()
+                        }
+                    },
+                    Drag::Band { .. } => {
+                        self.selecting = self.large();
+                        Task::none()
                     }
                     Drag::Items { paths, .. } => match target {
                         Some(Spot::Trash) => self.start(Job::Trash(paths)),
@@ -2678,7 +2938,7 @@ impl App {
     fn item(&self, action: Action) -> MenuItem {
         MenuItem::Entry {
             label: action.title().into(),
-            hint: self.keymap.label(Target::Action(action)),
+            hint: self.keymap.label(Target::Action(action)).filter(|_| !self.large()),
             message: Message::Act(action),
             danger: matches!(action, Action::Delete),
             checked: None,
@@ -2714,7 +2974,7 @@ impl App {
             .filter(|(_, c)| apps::needs_files(c) == selected)
             .map(|(index, command)| MenuItem::Entry {
                 label: command.name.clone(),
-                hint: self.keymap.label(Target::Command(index)),
+                hint: self.keymap.label(Target::Command(index)).filter(|_| !self.large()),
                 message: Message::Run(index),
                 danger: false,
                 checked: None,
@@ -2802,7 +3062,7 @@ impl App {
         let mut items = self.actions(&[&[NewWindow, NewTab], &[NewFolder, NewFile, Paste, Undo, Redo], &[Palette, Connect, Usage, Clean]]);
         items.push(MenuItem::Separator);
         items.push(self.checked(ToggleHidden, self.hidden));
-        items.push(self.checked(ToggleSidebar, self.sidebar));
+        items.push(self.checked(ToggleSidebar, if self.narrow() { self.drawer } else { self.sidebar }));
         items.push(MenuItem::Separator);
         items.extend(self.actions(&[&[Preferences, Shortcuts, EditConfig]]));
         items

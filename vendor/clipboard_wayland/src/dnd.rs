@@ -1,5 +1,7 @@
 //! Drag and drop of files, on the connection the window already uses.
 
+pub use crate::pen::Pen;
+
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -21,6 +23,7 @@ use wayland_client::protocol::{
     wl_shm::{self, WlShm},
     wl_shm_pool::WlShmPool,
     wl_surface::WlSurface,
+    wl_touch::{self, WlTouch},
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child};
 
@@ -40,6 +43,7 @@ pub enum Event {
     Drop,
     /// A drag that was started with [`start`] is over.
     Ended,
+    Pen(Pen),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +77,7 @@ struct Link {
 #[derive(Default)]
 struct Shared {
     window: usize,
-    /// The serial of the mouse button while it is held.
+    /// The serial of the mouse button, the finger or the tip of a pen while it is held.
     press: Option<u32>,
     selection: Option<WlDataOffer>,
     incoming: Option<Incoming>,
@@ -103,15 +107,27 @@ struct SourceData {
     text: String,
 }
 
-struct State {
+pub(crate) struct State {
     link: Option<Arc<Link>>,
+}
+
+impl State {
+    pub(crate) fn is_window(&self, surface: &WlSurface) -> bool {
+        self.link.as_ref().is_some_and(|l| l.shared.lock().unwrap().window == surface.id().as_ptr() as usize)
+    }
+
+    pub(crate) fn set_press(&self, serial: Option<u32>) {
+        if let Some(link) = &self.link {
+            link.shared.lock().unwrap().press = serial;
+        }
+    }
 }
 
 fn link() -> Option<Arc<Link>> {
     LINK.lock().unwrap().clone()
 }
 
-fn emit(event: Event) {
+pub(crate) fn emit(event: Event) {
     let listener = LISTENER.lock().unwrap().clone();
     if let Some(listener) = listener {
         listener(event);
@@ -162,7 +178,7 @@ pub fn finish() {
     let _ = link.connection.flush();
 }
 
-/// Starts dragging files out of the window. Needs a held mouse button.
+/// Starts dragging files out of the window. Needs a held mouse button, finger or pen.
 pub fn start(uris: String, text: String, icon: Option<Icon>) -> bool {
     let Some(link) = link() else { return false };
     let mut shared = link.shared.lock().unwrap();
@@ -261,6 +277,7 @@ impl Worker {
         let manager: WlDataDeviceManager = globals.bind(&handle, 1..=3, ()).ok()?;
         let seat: WlSeat = globals.bind(&handle, 1..=5, ()).ok()?;
         let device = manager.get_data_device(&seat, &handle, ());
+        crate::pen::listen(&globals, &seat, &handle);
         let link = Arc::new(Link {
             connection,
             manager,
@@ -470,10 +487,13 @@ impl Dispatch<WlSeat, ()> for State {
         _: &Connection,
         queue: &QueueHandle<Self>,
     ) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) } = event
-            && capabilities.contains(wl_seat::Capability::Pointer)
-        {
-            seat.get_pointer(queue, ());
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) } = event {
+            if capabilities.contains(wl_seat::Capability::Pointer) {
+                seat.get_pointer(queue, ());
+            }
+            if capabilities.contains(wl_seat::Capability::Touch) {
+                seat.get_touch(queue, ());
+            }
         }
     }
 }
@@ -487,9 +507,25 @@ impl Dispatch<WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let Some(link) = &state.link else { return };
         if let wl_pointer::Event::Button { serial, state: WEnum::Value(button), .. } = event {
-            link.shared.lock().unwrap().press = (button == wl_pointer::ButtonState::Pressed).then_some(serial);
+            state.set_press((button == wl_pointer::ButtonState::Pressed).then_some(serial));
+        }
+    }
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { serial, .. } => state.set_press(Some(serial)),
+            wl_touch::Event::Up { .. } | wl_touch::Event::Cancel => state.set_press(None),
+            _ => {}
         }
     }
 }

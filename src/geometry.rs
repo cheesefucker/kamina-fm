@@ -87,6 +87,17 @@ impl Geometry {
         range.filter(|i| self.rect(*i).intersects(&band)).collect()
     }
 
+    /// The scroll offset that keeps the first visible item where it was in another layout.
+    pub fn same_place(&self, old: &Self, scroll: f32) -> f32 {
+        let same = old.cols == self.cols && old.cell.height == self.cell.height;
+        if same || scroll <= old.top() || old.count != self.count {
+            return scroll.min(self.max_scroll());
+        }
+        let row = (scroll - old.top()) / old.cell.height;
+        let first = row as usize * old.cols;
+        (self.row_top(first / self.cols) + row.fract() * self.cell.height).clamp(0.0, self.max_scroll())
+    }
+
     /// The scroll offset that makes an item fully visible.
     pub fn reveal(&self, index: usize, scroll: f32) -> f32 {
         let rect = self.rect(index);
@@ -107,6 +118,19 @@ impl Geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_survive_a_turn() {
+        let wide = Geometry::grid(Size::new(1200.0, 600.0), 72.0, 112.0, 18.0, 1003);
+        let tall = Geometry::grid(Size::new(700.0, 1100.0), 72.0, 112.0, 18.0, 1003);
+        assert_ne!(wide.cols, tall.cols);
+        let scroll = wide.row_top(20);
+        let first = 20 * wide.cols;
+        assert!(tall.visible(tall.same_place(&wide, scroll)).contains(&first));
+        assert_eq!(wide.same_place(&wide, scroll), scroll);
+        assert_eq!(tall.same_place(&wide, 0.0), 0.0);
+        assert!(tall.same_place(&wide, wide.max_scroll()) <= tall.max_scroll());
+    }
 
     #[test]
     fn hit_testing_matches_layout() {

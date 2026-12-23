@@ -12,7 +12,7 @@ clipboard_wayland = "0.2"
 resvg = { version = "0.45", default-features = false }
 iced_wgpu = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "macros"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "process", "io-util", "macros", "net"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 serde_json = "1"
@@ -36,13 +36,17 @@ lzma-rust2 = "0.26.1"
 
 [dev-dependencies]
 iced_test = "0.14"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "server"] }
+wayland-server = "0.31"
 tempfile = "3"
 
 # Three changes, marked with "Kamina": drawing can be faded (layer.rs), the surface keeps 8 bits of alpha (compositor.rs)
 # and text starts on whole pixels (text.rs).
 [patch.crates-io]
 iced_wgpu = { path = "vendor/iced_wgpu" }
-# Adds drag and drop between windows.
+# Adds drag and drop between windows, and pens.
 clipboard_wayland = { path = "vendor/clipboard_wayland" }
 
 [profile.release]

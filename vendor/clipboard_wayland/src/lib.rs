@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Kamina: the original only wraps smithay-clipboard. This version adds drag and drop.
+//! Kamina: the original only wraps smithay-clipboard. This version adds drag and drop, and pens.
 //! Some compositors (Hyprland) talk to the first data device of a program only, so drag
 //! and drop and reading the clipboard have to share one, created before smithay's.
 
 pub mod dnd;
+mod pen;
 
 use std::error::Error;
 use std::ffi::c_void;

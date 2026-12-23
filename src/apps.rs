@@ -31,6 +31,9 @@ fn detach(command: &mut Command) -> Result<(), String> {
 }
 
 pub fn open(path: &Path) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
     let dir = path.parent().unwrap_or(Path::new("/"));
     detach(Command::new("xdg-open").arg(path).current_dir(dir))
 }

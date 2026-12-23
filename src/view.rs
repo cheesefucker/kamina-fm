@@ -1,15 +1,15 @@
 use crate::app::{
-    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, FILTERS, Field, FilterPart, GAP, GIT, GitPart, HEADER, Item, LIST_HEAD,
-    Menu, MenuItem, Message, PATH_INPUT, SEARCH_INPUT, Spot, TABS, Toast,
+    self, App, BANNER, DIALOG_INPUT, Dialog, Drag, FILES, Field, FilterPart, GAP, GitPart, Item, Menu, MenuItem,
+    Message, PATH_INPUT, SEARCH_INPUT, Spot, Toast,
 };
 use crate::archive::Format;
-use crate::config::{Mode, Sort};
+use crate::config::{AutoBool, Mode, Sort};
 use crate::entry::{self, Entry, Filter, Location, human_size, human_time};
 use crate::folders;
 use crate::frame::{fillet, frame};
 use crate::geometry::{Geometry, PAD};
 use crate::git::{self, Doing, Status};
-use crate::hit::{Pointer, hit};
+use crate::hit::{Pointer, hit, hit_button};
 use crate::i18n::{Noun, count, tr};
 use crate::icons::{Icon, symbol};
 use crate::keys::{ACTIONS, Action, Target};
@@ -42,8 +42,18 @@ const LARGE: f32 = 16.0;
 const HUGE: f32 = 28.0;
 /// Round ends at any height.
 const FULL: f32 = 1000.0;
+
 /// Height of the buttons and fields in the header.
-const BAR: f32 = 38.0;
+fn bar_height(app: &App) -> f32 {
+    app.fit(38.0, 50.0)
+}
+
+/// Space around the label of a button, which is never too low for a finger.
+fn roomy(app: &App, vertical: u16, horizontal: u16) -> Padding {
+    let least = ((48.0 - app.line()) / 2.0).max(0.0);
+    let vertical = f32::from(vertical);
+    Padding::from([app.fit(vertical, vertical.max(least)), f32::from(horizontal)])
+}
 
 thread_local! {
     static WIDTHS: RefCell<HashMap<(char, u32), f32>> = RefCell::default();
@@ -164,10 +174,12 @@ fn shape<'a>(name: &'static str, size: f32, color: Color, filled: bool) -> El<'a
 }
 
 /// A small round button with a symbol.
-fn tool<'a>(p: &Palette, name: &'static str, size: f32, message: Message) -> El<'a> {
-    button(center(sym(name, (size * 0.62).round(), p.muted)))
-        .width(size)
-        .height(size)
+fn tool<'a>(app: &App, name: &'static str, size: f32, message: Message) -> El<'a> {
+    let p = &app.palette;
+    let room = app.fit(size, size.max(44.0));
+    button(center(sym(name, (size * app.fit(0.62, 0.75)).round(), p.muted)))
+        .width(room)
+        .height(room)
         .padding(0)
         .style(flat(p, false, FULL))
         .on_press(message)
@@ -248,7 +260,7 @@ fn input(p: &Palette, boxed: bool) -> impl Fn(&iced::Theme, text_input::Status) 
             border: Border {
                 color: if focused { accent } else { Color::TRANSPARENT },
                 width: if focused { 2.0 } else { 0.0 },
-                radius: (if boxed { BAR / 2.0 } else { 0.0 }).into(),
+                radius: (if boxed { FULL } else { 0.0 }).into(),
             },
             icon: muted,
             placeholder: muted,
@@ -280,11 +292,15 @@ fn scroll_style(p: &Palette) -> impl Fn(&iced::Theme, scrollable::Status) -> scr
     }
 }
 
-fn thin() -> scrollable::Direction {
-    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(6).scroller_width(6).margin(3))
+/// A thin scrollbar, or one that a pen can catch.
+fn thin(app: &App) -> scrollable::Direction {
+    let width = app.fit(6.0, 9.0);
+    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(width).scroller_width(width).margin(3))
 }
 
-fn header_button<'a>(p: &Palette, name: &'static str, on: bool, message: Option<Message>) -> El<'a> {
+fn header_button<'a>(app: &App, name: &'static str, on: bool, message: Option<Message>) -> El<'a> {
+    let p = &app.palette;
+    let height = bar_height(app);
     let color = if message.is_none() {
         alpha(p.muted, 0.45)
     } else if on {
@@ -292,9 +308,9 @@ fn header_button<'a>(p: &Palette, name: &'static str, on: bool, message: Option<
     } else {
         p.text
     };
-    button(center(shape(name, 22.0, color, on)))
-        .width(BAR)
-        .height(BAR)
+    button(center(shape(name, app.fit(22.0, 26.0), color, on)))
+        .width(height)
+        .height(height)
         .padding(0)
         .style(flat(p, on, FULL))
         .on_press_maybe(message)
@@ -322,6 +338,8 @@ pub fn view(app: &App) -> El<'_> {
     main = main.push(stack![swipe_hint(app), pane(app), drop_frame(app), status(app)].width(Length::Fill).height(Length::Fill));
     if app.chooser.is_some() {
         main = main.push(chooser(app));
+    } else if app.deeds() {
+        main = main.push(deeds(app));
     } else if let Some(repo) = &app.repo {
         main = main.push(git_line(app, repo));
     }
@@ -331,7 +349,7 @@ pub fn view(app: &App) -> El<'_> {
         bottom: GAP,
         left: GAP,
     });
-    let top = HEADER + if app.tabs.len() > 1 { TABS } else { 0.0 };
+    let top = app.header() + if app.tabs.len() > 1 { app.tabs_height() } else { 0.0 };
     let frame = frame(
         Padding { top, right: GAP, bottom: GAP + app.foot(), left: app.sidebar_width() + GAP },
         LARGE,
@@ -344,13 +362,14 @@ pub fn view(app: &App) -> El<'_> {
     let none = || -> El<'_> { space().into() };
     let layers = stack![
         base,
+        drawer(app).unwrap_or_else(none),
         ghost(app).unwrap_or_else(none),
         suggestions(app).unwrap_or_else(none),
         popup(&app.toast, app.old_toast.get()).map_or_else(none, |(t, leaving)| toast(app, t, leaving)),
         popup(&app.menu, app.old_menu.get()).map_or_else(none, |(m, leaving)| menu(app, m, leaving)),
         popup(&app.dialog, app.old_dialog.get()).map_or_else(none, |(d, leaving)| dialog(app, d, leaving)),
     ];
-    crate::dnd::cursor(layers, &app.inputs)
+    crate::touch::touch(layers, &app.inputs, &app.source)
 }
 
 /// Outlines the files while a drop would add to this folder.
@@ -397,29 +416,38 @@ fn header(app: &App) -> El<'_> {
     let p = &app.palette;
     let tab = app.tab();
     let mut bar = row![].spacing(4).align_y(Alignment::Center);
+    if app.narrow() {
+        bar = bar.push(header_button(app, "panel", app.drawer, Some(Message::Act(Action::ToggleSidebar))));
+    }
+    bar = bar.push(header_button(app, "back", false, (!tab.back.is_empty()).then_some(Message::Act(Action::Back))));
+    // Fingers need the room of a narrow window for the path. Both are also in the menu or a swipe away.
+    let all = !(app.narrow() && app.large());
+    if all {
+        bar = bar.push(header_button(app, "forward", false, (!tab.forward.is_empty()).then_some(Message::Act(Action::Forward))));
+    }
     bar = bar
-        .push(header_button(p, "back", false, (!tab.back.is_empty()).then_some(Message::Act(Action::Back))))
-        .push(header_button(p, "forward", false, (!tab.forward.is_empty()).then_some(Message::Act(Action::Forward))))
         .push(space().width(4))
         .push(if tab.search.is_some() { search_bar(app) } else { path_bar(app) })
-        .push(space().width(4))
-        .push(header_button(p, "terminal", false, tab.location.path().map(|_| Message::Act(Action::Terminal))));
+        .push(space().width(4));
+    if all {
+        bar = bar.push(header_button(app, "terminal", false, tab.location.path().map(|_| Message::Act(Action::Terminal))));
+    }
     if !app.sidebar_visible() {
-        bar = bar.push(header_button(p, "search", tab.search.is_some(), Some(search_message(app))));
+        bar = bar.push(header_button(app, "search", tab.search.is_some(), Some(search_message(app))));
     }
     let (icon, other) = match tab.mode {
         Mode::Grid => ("list", Action::ViewList),
         Mode::List => ("grid", Action::ViewGrid),
     };
     let toggle = row![
-        header_button(p, icon, false, Some(Message::Act(other))),
-        button(center(sym("down", 18.0, p.muted))).width(24).height(BAR).padding(0).style(flat(p, false, FULL)).on_press(Message::ViewMenu),
+        header_button(app, icon, false, Some(Message::Act(other))),
+        button(center(sym("down", 18.0, p.muted))).width(app.fit(24.0, 36.0)).height(bar_height(app)).padding(0).style(flat(p, false, FULL)).on_press(Message::ViewMenu),
     ];
     bar = bar.push(toggle);
     if !app.sidebar_visible() {
-        bar = bar.push(header_button(p, "menu", false, Some(Message::MainMenu)));
+        bar = bar.push(header_button(app, "menu", false, Some(Message::MainMenu)));
     }
-    container(bar).height(HEADER).align_y(Alignment::Center).into()
+    container(bar).height(app.header()).align_y(Alignment::Center).into()
 }
 
 fn search_message(app: &App) -> Message {
@@ -430,8 +458,9 @@ fn search_message(app: &App) -> Message {
     }
 }
 
-fn bar_box<'a>(p: &Palette, content: impl Into<El<'a>>) -> El<'a> {
-    container(content).width(Length::Fill).height(BAR).align_y(Alignment::Center).style(tinted(p.hover(), FULL)).into()
+fn bar_box<'a>(app: &App, content: impl Into<El<'a>>) -> El<'a> {
+    let p = &app.palette;
+    container(content).width(Length::Fill).height(bar_height(app)).align_y(Alignment::Center).style(tinted(p.hover(), FULL)).into()
 }
 
 fn search_bar(app: &App) -> El<'_> {
@@ -439,7 +468,7 @@ fn search_bar(app: &App) -> El<'_> {
     let title = app.tab().location.title();
     let placeholder = if app.tab().filter.contents { t!("Search inside the files of {}", title) } else { t!("Search in {}", title) };
     bar_box(
-        p,
+        app,
         row![
             space().width(12),
             sym("search", 20.0, p.muted),
@@ -454,7 +483,7 @@ fn search_bar(app: &App) -> El<'_> {
                     style.border = Border::default();
                     style
                 }),
-            tool(p, "close", 30.0, Message::Go(app.tab().location.clone())),
+            tool(app, "close", 30.0, Message::Go(app.tab().location.clone())),
             space().width(4),
         ]
         .align_y(Alignment::Center),
@@ -470,7 +499,7 @@ fn path_bar(app: &App) -> El<'_> {
             .on_input(Message::PathEdit)
             .on_submit(Message::PathSubmit)
             .size(size)
-            .line_height(text::LineHeight::Absolute((BAR - 12.0).max(size * 1.3).into()))
+            .line_height(text::LineHeight::Absolute((bar_height(app) - 12.0).max(size * 1.3).into()))
             .padding([6, 16])
             .width(Length::Fill)
             .style(input(p, true))
@@ -483,7 +512,7 @@ fn path_bar(app: &App) -> El<'_> {
         let content = row![shape(icon, 20.0, p.text, true), text(app.tab().location.title()).size(size).font(bold())]
             .spacing(8)
             .align_y(Alignment::Center);
-        return bar_box(p, container(content).padding([0, 14]));
+        return bar_box(app, container(content).padding([0, 14]));
     };
     let home = places::home();
     let mut crumbs = Vec::new();
@@ -495,7 +524,12 @@ fn path_bar(app: &App) -> El<'_> {
         }
         at = current.parent();
     }
-    let buttons = if app.sidebar_visible() { 280.0 } else { 370.0 };
+    let buttons = match (app.sidebar_visible(), app.large(), app.narrow()) {
+        (true, false, _) => 280.0,
+        (true, true, _) => 340.0,
+        (false, false, narrow) => if narrow { 412.0 } else { 370.0 },
+        (false, true, narrow) => if narrow { 370.0 } else { 460.0 },
+    };
     let mut room = app.size.width - app.sidebar_width() - buttons;
     let mut shown = Vec::new();
     for (index, (name, path)) in crumbs.into_iter().enumerate() {
@@ -529,7 +563,7 @@ fn path_bar(app: &App) -> El<'_> {
         let target = app.over.as_ref() == Some(&spot);
         let crumb = button(label)
             .padding([0, 11])
-            .height(BAR - 6.0)
+            .height(bar_height(app) - 6.0)
             .style(flat(p, target, FULL))
             .on_press(if last { edit.clone() } else { Message::Go(location.beside(path)) });
         bar = bar.push(drop_spot(app, crumb.into(), spot));
@@ -537,7 +571,7 @@ fn path_bar(app: &App) -> El<'_> {
     let rest = hit(space().width(Length::Fill).height(Length::Fill), move |pointer| {
         matches!(pointer, Pointer::Press { button: mouse::Button::Left, .. }).then(|| edit.clone())
     });
-    bar_box(p, row![space().width(3), bar, rest].align_y(Alignment::Center))
+    bar_box(app, row![space().width(3), bar, rest].align_y(Alignment::Center))
 }
 
 /// Makes a widget outside the file view accept dragged files.
@@ -558,10 +592,10 @@ fn tabs(app: &App) -> El<'_> {
     let bar = row(app.tabs.iter().enumerate().map(|(index, tab)| {
         let active = index == app.active;
         let color = if active { p.on_selection() } else { p.muted };
-        let close = tool(p, "close", 24.0, Message::CloseTab(index));
-        let label = text(shorten(&tab.location.title(), (width - 64.0).max(10.0), size)).size(size).color(color);
-        let content = row![space().width(28), center(label), close, space().width(4)].align_y(Alignment::Center);
-        let body = container(content).width(Length::Fill).height(34).style(tinted(
+        let close = tool(app, "close", 24.0, Message::CloseTab(index));
+        let label = text(shorten(&tab.location.title(), (width - app.fit(64.0, 100.0)).max(10.0), size)).size(size).color(color);
+        let content = row![space().width(app.fit(28.0, 48.0)), center(label), close, space().width(4)].align_y(Alignment::Center);
+        let body = container(content).width(Length::Fill).height(app.tabs_height() - 8.0).style(tinted(
             if active { p.selection() } else { p.hover() },
             FULL,
         ));
@@ -572,7 +606,7 @@ fn tabs(app: &App) -> El<'_> {
         })
     }))
     .spacing(4);
-    container(bar).height(TABS).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
+    container(bar).height(app.tabs_height()).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
 }
 
 fn banner(app: &App) -> El<'_> {
@@ -675,16 +709,17 @@ fn filters(app: &App) -> El<'_> {
         if menu {
             content = content.push(sym("down", 16.0, color));
         }
-        button(content).padding([6, 13]).style(move |theme, status| flat(p, on, FULL)(theme, status))
+        button(content).padding(roomy(app, 6, 13)).style(move |theme, status| flat(p, on, FULL)(theme, status))
     };
     let switch = |label: &str, on: bool, next: Filter| -> El<'_> {
         chip(label, on, false).on_press(Message::Filter(next)).into()
     };
+    let drop = app.fit(34.0, 52.0);
     let choice = |label: &str, on: bool, part: FilterPart| -> El<'_> {
         let chip = chip(label, on, true).on_press(Message::Nothing);
-        hit(chip, move |pointer| match pointer {
+        hit_button(chip, move |pointer| match pointer {
             Pointer::Press { button: mouse::Button::Left, window, at, .. } => {
-                Some(Message::FilterMenu(part, Point::new(window.x - at.x, window.y - at.y + 34.0)))
+                Some(Message::FilterMenu(part, Point::new(window.x - at.x, window.y - at.y + drop)))
             }
             _ => None,
         })
@@ -709,7 +744,7 @@ fn filters(app: &App) -> El<'_> {
     let bar = scrollable(bar).direction(scrollable::Direction::Horizontal(
         scrollable::Scrollbar::new().width(0).scroller_width(0),
     ));
-    container(bar).height(FILTERS).padding([0, PAD as u16]).align_y(Alignment::Center).into()
+    container(bar).height(app.filters_height()).padding([0, PAD as u16]).align_y(Alignment::Center).into()
 }
 
 /// Below the files while they are chosen for another program.
@@ -725,7 +760,7 @@ fn chooser(app: &App) -> El<'_> {
                 .on_input(Message::ChooserName)
                 .on_submit(Message::Chosen)
                 .size(size)
-                .padding([8, 16])
+                .padding(roomy(app, 8, 16))
                 .width(Length::Fill)
                 .style(input(p, true)),
         );
@@ -734,10 +769,10 @@ fn chooser(app: &App) -> El<'_> {
     }
     if let Some((label, _)) = chooser.request.filters.get(chooser.filter) {
         let content = row![text(shorten(label, 170.0, size)).size(size), sym("down", 18.0, p.text)].spacing(4);
-        let filter = button(content.align_y(Alignment::Center)).padding([9, 16]).style(soft(p)).on_press(Message::Nothing);
+        let filter = button(content.align_y(Alignment::Center)).padding(roomy(app, 9, 16)).style(soft(p)).on_press(Message::Nothing);
         let rows = chooser.request.filters.len() as f32;
-        let height = rows * (app.line() * 1.8).round() + 20.0;
-        bar = bar.push(hit(filter, move |pointer| match pointer {
+        let height = rows * app.menu_row() + 20.0;
+        bar = bar.push(hit_button(filter, move |pointer| match pointer {
             Pointer::Press { button: mouse::Button::Left, window, at, .. } => {
                 Some(Message::ChooserFilters(Point::new(window.x - at.x, window.y - at.y - height)))
             }
@@ -746,10 +781,10 @@ fn chooser(app: &App) -> El<'_> {
     }
     let ready = !chooser.request.save || !chooser.name.trim().is_empty();
     bar = bar
-        .push(button(text(t!("Cancel")).size(size)).padding([9, 20]).style(soft(p)).on_press(Message::Act(Action::Quit)))
+        .push(button(text(t!("Cancel")).size(size)).padding(roomy(app, 9, 20)).style(soft(p)).on_press(Message::Act(Action::Quit)))
         .push(
             button(text(chooser.accept()).size(size).font(bold()))
-                .padding([9, 22])
+                .padding(roomy(app, 9, 22))
                 .style(filled(p.accent, p.on_accent))
                 .on_press_maybe(ready.then_some(Message::Chosen)),
         );
@@ -791,12 +826,12 @@ fn list_head(app: &App) -> El<'_> {
         if tab.sort == sort {
             content = content.push(sym(if tab.descending { "down" } else { "up" }, 16.0, p.muted));
         }
-        button(content).padding([6, 10]).width(width).style(flat(p, false, FULL)).on_press(Message::SortBy(sort))
+        button(content).padding([app.fit(6.0, 13.0), 10.0]).width(width).style(flat(p, false, FULL)).on_press(Message::SortBy(sort))
     };
     let mut bar = row![head(t!("Name"), Sort::Name, Length::Fill)];
     if matches!(app.tab().location, Location::Usage(_)) {
         bar = bar.push(head(t!("Size"), Sort::Size, Length::Fixed(widths.size + widths.kind)));
-        return container(bar).height(LIST_HEAD).padding([0, PAD as u16]).align_y(Alignment::Center).into();
+        return container(bar).height(app.list_head()).padding([0, PAD as u16]).align_y(Alignment::Center).into();
     }
     for (label, sort, width) in [
         (t!("Size"), Sort::Size, widths.size),
@@ -807,7 +842,7 @@ fn list_head(app: &App) -> El<'_> {
             bar = bar.push(head(label, sort, Length::Fixed(width)));
         }
     }
-    container(bar).height(LIST_HEAD).padding([0, PAD as u16]).align_y(Alignment::Center).into()
+    container(bar).height(app.list_head()).padding([0, PAD as u16]).align_y(Alignment::Center).into()
 }
 
 fn pane(app: &App) -> El<'_> {
@@ -899,7 +934,7 @@ fn files(app: &App, geo: Geometry) -> El<'_> {
     };
     scrollable(stack![body, layer])
         .id(FILES)
-        .direction(thin())
+        .direction(thin(app))
         .width(Length::Fill)
         .height(Length::Fill)
         .on_scroll(|view| Message::Scrolled(view.absolute_offset().y))
@@ -1040,11 +1075,11 @@ fn git_line<'a>(app: &'a App, repo: &'a git::Repo) -> El<'a> {
     }
     let line = button(bar.height(Length::Fill))
         .width(Length::Fill)
-        .height(GIT - GAP)
+        .height(app.git_height() - GAP)
         .padding([0, 14])
         .style(flat(p, false, FULL))
         .on_press(Message::Act(Action::Git));
-    container(line).height(GIT).padding(Padding { top: GAP, ..Padding::ZERO }).clip(true).into()
+    container(line).height(app.git_height()).padding(Padding { top: GAP, ..Padding::ZERO }).clip(true).into()
 }
 
 /// A word on a light shade of its color.
@@ -1110,7 +1145,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
         facts = facts.push(fact("archive", t!("Stashed"), repo.stashes.to_string()));
     }
     let chip = |label: String, to: GitPart| {
-        let chip = button(text(label).size(size)).padding([8, 16]).on_press(Message::GitPart(to));
+        let chip = button(text(label).size(size)).padding(roomy(app, 8, 16)).on_press(Message::GitPart(to));
         if part == to { chip.style(filled(p.accent, p.on_accent)) } else { chip.style(soft(p)) }
     };
     let commits = details.map_or(String::new(), |d| format!(" {}", d.commits));
@@ -1196,7 +1231,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
         }
     }
     let height = (app.size.height - 400.0).clamp(140.0, 340.0);
-    let list = scrollable(list).height(height).width(Length::Fill).direction(thin()).style(scroll_style(p));
+    let list = scrollable(list).height(height).width(Length::Fill).direction(thin(app)).style(scroll_style(p));
     let close = button(text(t!("Close")).size(size).align_x(Alignment::Center).width(Length::Fill))
         .width(Length::Fill)
         .padding([10, 16])
@@ -1256,7 +1291,7 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
     let entry = &app.tab().shown[index];
     let size = app.config.font.size;
     let widths = columns(app);
-    let icon = (app.line() * 1.3).round();
+    let icon = app.fit((app.line() * 1.3).round(), (app.line() * 1.8).round());
     let room = geo.cell.width - widths.size - widths.kind - widths.modified - icon - 38.0;
     let color = name_color(app, entry);
     let mut badges = row![].spacing(6).align_y(Alignment::Center);
@@ -1353,7 +1388,7 @@ fn place<'a>(
     } else {
         p.text
     };
-    let room = app.config.sidebar.width - if drive.is_some() { 112.0 } else { 84.0 };
+    let room = app.config.sidebar.width - if drive.is_some() { app.fit(112.0, 130.0) } else { 84.0 };
     let mut label = column![text(shorten(name, room, size)).size(size).color(color).wrapping(text::Wrapping::None)]
         .spacing(4)
         .width(Length::Fill);
@@ -1369,16 +1404,16 @@ fn place<'a>(
         let right = if drive.is_some() { 0.0 } else { 10.0 };
         label = label.push(container(bar).padding(Padding { right, ..Padding::ZERO }));
     }
-    let mut content = row![shape(icon, 21.0, color, active), label]
+    let mut content = row![shape(icon, app.fit(21.0, 24.0), color, active), label]
     .spacing(12)
     .height(Length::Fill)
     .align_y(Alignment::Center);
     if let Some(drive) = drive.filter(|d| d.mount.is_some()) {
-        content = content.push(tool(p, "eject", 28.0, Message::Unmount(drive.device.clone(), true)));
+        content = content.push(tool(app, "eject", 28.0, Message::Unmount(drive.device.clone(), true)));
     }
     let body = button(content)
         .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 16.0 })
-        .height((app.line() * 2.2).round())
+        .height(app.fit((app.line() * 2.2).round(), (app.line() * 2.8).round().max(52.0)))
         .width(Length::Fill)
         .style(if target { flat_target(p) } else { Box::new(flat(p, active, FULL)) });
     let dragging = matches!(app.drag, Drag::Items { .. });
@@ -1406,13 +1441,102 @@ fn flat_target(p: &Palette) -> ButtonStyle {
     })
 }
 
+/// The sidebar at the side of the files, sliding in and out.
 fn sidebar(app: &App) -> El<'_> {
+    container(pin(places_list(app)).x(app.sidebar_width() - app.config.sidebar.width))
+        .width(app.sidebar_width())
+        .height(Length::Fill)
+        .clip(true)
+        .into()
+}
+
+/// The sidebar over the files, in a window that is too narrow for both.
+fn drawer(app: &App) -> Option<El<'_>> {
+    if !app.drawer || !app.narrow() {
+        return None;
+    }
+    let p = &app.palette;
+    let color = Color { a: 1.0, ..p.sidebar };
+    let body = container(places_list(app)).height(Length::Fill).style(move |_| container::Style {
+        background: Some(color.into()),
+        border: border::rounded(border::right(LARGE)),
+        shadow: Shadow { color: alpha(Color::BLACK, 0.4), offset: Vector::ZERO, blur_radius: 24.0 },
+        ..Default::default()
+    });
+    let shade = hit(
+        container(space()).width(Length::Fill).height(Length::Fill).style(tinted(alpha(Color::BLACK, 0.35), 0.0)),
+        |pointer| matches!(pointer, Pointer::Press { .. }).then_some(Message::Act(Action::ToggleSidebar)),
+    );
+    let shade = appear(app, opaque(shade), 0, 0.0, 0.0);
+    Some(stack![shade, appear(app, opaque(body), 0, -40.0, 0.0)].into())
+}
+
+/// What can be done with the selected files, or that the copied ones can be put here.
+fn deeds(app: &App) -> El<'_> {
+    let p = &app.palette;
+    let size = app.config.font.size;
+    let in_trash = app.tab().location == Location::Trash;
+    let folder = app.tab().location.path().is_some();
+    let deed = |icon: &'static str, label: &'static str, message: Message, color: Color| {
+        (text_width(label, size - 2.0) + 20.0, icon, label, message, color)
+    };
+    let (close, about, list) = if app.selecting {
+        let mut list = Vec::new();
+        if in_trash {
+            list.push(deed("restore", t!("Restore"), Message::Restore, p.text));
+            list.push(deed("trash", t!("Delete"), Message::Act(Action::Delete), p.danger));
+        } else {
+            list.push(deed("copy", t!("Copy"), Message::Act(Action::Copy), p.text));
+            if folder {
+                list.push(deed("cut", t!("Cut"), Message::Act(Action::Cut), p.text));
+                list.push(deed("edit", t!("Rename"), Message::Act(Action::Rename), p.text));
+            }
+            list.push(deed("trash", t!("Trash"), Message::Act(Action::Trash), p.danger));
+        }
+        list.push(deed("select", t!("Select All"), Message::Act(Action::SelectAll), p.text));
+        list.push(deed("menu", t!("More"), Message::More, p.text));
+        (Message::Deselect, app.tab().selected.len().to_string(), list)
+    } else {
+        let count = app.clip.as_ref().map_or(0, |clip| clip.paths.len());
+        let paste = deed("paste", t!("Paste"), Message::Act(Action::Paste), p.accent);
+        let new = deed("folder_new", t!("New Folder"), Message::Act(Action::NewFolder), p.text);
+        (Message::NoPaste, count_items(count), vec![new, paste])
+    };
+    let height = app::DEEDS - 2.0 * GAP;
+    let room = app.size.width - app.sidebar_width() - 2.0 * GAP - 60.0;
+    let wanted: f32 = list.iter().map(|d| d.0.max(64.0) + 4.0).sum();
+    // Without room for the words the symbols have to do.
+    let words = wanted + text_width(&about, size) * 1.1 + 24.0 <= room;
+    let least = ((room - 24.0) / list.len() as f32 - 4.0).clamp(40.0, 56.0);
+    let mut bar = row![
+        header_button(app, "close", false, Some(close)),
+        text(about).size(size).font(bold()).width(Length::Fill).wrapping(text::Wrapping::None),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for (width, icon, label, message, color) in list {
+        let mut content = column![sym(icon, 26.0, color)].spacing(3).align_x(Alignment::Center);
+        if words {
+            content = content.push(text(label).size(size - 2.0).color(color).wrapping(text::Wrapping::None));
+        }
+        let width = if words { width.max(64.0) } else { least };
+        bar = bar.push(button(center(content)).width(width).height(height).padding(0).style(flat(p, false, LARGE)).on_press(message));
+    }
+    let bar = container(bar.height(Length::Fill)).padding([0, 6]).height(height + GAP).style(tinted(p.hover(), LARGE));
+    container(bar).height(app::DEEDS).padding(Padding { top: GAP, ..Padding::ZERO }).into()
+}
+
+fn count_items(number: usize) -> String {
+    count(number, Noun::Item)
+}
+
+fn places_list(app: &App) -> El<'_> {
     let p = &app.palette;
     let dir = |path: &std::path::Path| Location::Dir(path.to_path_buf());
     let head = row![
-        header_button(p, "search", app.tab().search.is_some(), Some(search_message(app))),
+        header_button(app, "search", app.tab().search.is_some(), Some(search_message(app))),
         center(text(t!("Files")).size(app.config.font.size + 2.0).font(bold()).color(p.text)),
-        header_button(p, "menu", false, Some(Message::MainMenu)),
+        header_button(app, "menu", false, Some(Message::MainMenu)),
     ]
     .align_y(Alignment::Center);
     let mut list = column![
@@ -1448,18 +1572,14 @@ fn sidebar(app: &App) -> El<'_> {
         list = list.push(place(app, icon, &drive.name, Location::Dir(path), Some(drive), drive.space));
     }
     let body = scrollable(container(list).padding(Padding { top: 0.0, right: 4.0, bottom: 10.0, left: 12.0 }))
-        .direction(thin())
+        .direction(thin(app))
         .height(Length::Fill)
         .style(scroll_style(p));
-    let full = app.config.sidebar.width;
-    let content = container(column![container(head).height(HEADER).padding(Padding { right: 4.0, left: 12.0, ..Padding::ZERO }).align_y(Alignment::Center), body])
-        .width(full)
-        .height(Length::Fill);
-    container(pin(content).x(app.sidebar_width() - full))
-        .width(app.sidebar_width())
-        .height(Length::Fill)
-        .clip(true)
-        .into()
+    let head = container(head)
+        .height(app.header())
+        .padding(Padding { right: 4.0, left: 12.0, ..Padding::ZERO })
+        .align_y(Alignment::Center);
+    container(column![head, body]).width(app.config.sidebar.width).height(Length::Fill).into()
 }
 
 fn status(app: &App) -> El<'_> {
@@ -1482,13 +1602,13 @@ fn status(app: &App) -> El<'_> {
         }
         let mut content = row![info].spacing(10).align_y(Alignment::Center);
         if op.pausable {
-            content = content.push(tool(p, if op.paused { "play" } else { "pause" }, 30.0, Message::Pause(op.id)));
+            content = content.push(tool(app, if op.paused { "play" } else { "pause" }, 30.0, Message::Pause(op.id)));
         }
-        let content = content.push(tool(p, "close", 30.0, Message::Cancel(op.id)));
+        let content = content.push(tool(app, "close", 30.0, Message::Cancel(op.id)));
         cards = cards.push(appear(app, container(content).padding([12, 16]).style(card(p, LARGE)), op.id, 0.0, 10.0));
     }
     let mut corner = column![container(cards).padding(12)].align_x(Alignment::End);
-    if let Some(label) = summary(app) {
+    if let Some(label) = summary(app).filter(|_| !app.deeds()) {
         // Grows out of the frame, so it has the color of the frame and rounded inner corners.
         let color = alpha(p.sidebar, app.config.window.sidebar_opacity);
         let radius = border::Radius { top_left: LARGE, bottom_right: LARGE, ..Default::default() };
@@ -1544,7 +1664,7 @@ fn suggestions(app: &App) -> Option<El<'_>> {
     let edit = app.path_edit.as_ref().filter(|e| !e.suggestions.is_empty())?;
     let p = &app.palette;
     let size = app.config.font.size;
-    let height = (app.line() * 1.9).round();
+    let height = app.fit((app.line() * 1.9).round(), 50.0);
     let first = edit.selected.map_or(0, |i| i.saturating_sub(7));
     let mut list = column![];
     for (index, item) in edit.suggestions.iter().enumerate().skip(first).take(8) {
@@ -1561,10 +1681,10 @@ fn suggestions(app: &App) -> Option<El<'_>> {
                 .on_press(Message::PathPick(index)),
         );
     }
-    let x = app.sidebar_width() + 100.0;
-    let width = (app.size.width - x - 110.0).clamp(160.0, 520.0);
+    let x = if app.narrow() { 12.0 } else { app.sidebar_width() + 100.0 };
+    let width = (app.size.width - x - if app.narrow() { 12.0 } else { 110.0 }).clamp(160.0, 520.0);
     let body = container(list).padding(4).width(width).style(card(p, LARGE));
-    Some(appear(app, pin(opaque(body)).x(x).y(HEADER - 4.0), 0, 0.0, -8.0).into())
+    Some(appear(app, pin(opaque(body)).x(x).y(app.header() - 4.0), 0, 0.0, -8.0).into())
 }
 
 fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
@@ -1577,11 +1697,11 @@ fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
     content = content.push(container(text(&toast.text).size(size)).max_width(460));
     if toast.undo {
         content = content.push(
-            button(text(t!("Undo")).size(size).font(bold())).padding([6, 14]).style(flat(p, true, FULL)).on_press(Message::UndoLast),
+            button(text(t!("Undo")).size(size).font(bold())).padding(roomy(app, 6, 14)).style(flat(p, true, FULL)).on_press(Message::UndoLast),
         );
     }
     content = content.push(
-        tool(p, "close", 30.0, Message::CloseToast),
+        tool(app, "close", 30.0, Message::CloseToast),
     );
     let body = container(content).padding(Padding { top: 9.0, right: 10.0, bottom: 9.0, left: 20.0 }).style(card(p, HUGE));
     let layer = container(opaque(body))
@@ -1596,7 +1716,7 @@ fn toast<'a>(app: &'a App, toast: &'a Toast, leaving: bool) -> El<'a> {
 fn menu<'a>(app: &'a App, menu: &'a Menu, leaving: bool) -> El<'a> {
     let p = &app.palette;
     let size = app.config.font.size;
-    let row_height = (app.line() * 1.8).round();
+    let row_height = app.menu_row();
     let widest = menu.items.iter().fold(0.0_f32, |width, item| match item {
         MenuItem::Entry { label, hint, .. } => {
             let hint = hint.as_ref().map_or(0.0, |h| text_width(h, size - 2.0) + 22.0);
@@ -1654,8 +1774,9 @@ fn menu<'a>(app: &'a App, menu: &'a Menu, leaving: bool) -> El<'a> {
     let x = menu.at.x.min(app.size.width - menu_width - 6.0).max(4.0);
     let max = app.size.height - 12.0;
     let y = if menu.at.y + height > app.size.height - 6.0 { app.size.height - height - 6.0 } else { menu.at.y };
+    let list = container(list).padding(Padding { right: if height > max { app.fit(0.0, 14.0) } else { 0.0 }, ..Padding::ZERO });
     let body: El<'_> =
-        if height > max { scrollable(list).direction(thin()).style(scroll_style(p)).into() } else { list.into() };
+        if height > max { scrollable(list).direction(thin(app)).style(scroll_style(p)).into() } else { list.into() };
     let body = container(body).padding(4).width(menu_width).max_height(max).style(card(p, LARGE));
     let backdrop = hit(space().width(Length::Fill).height(Length::Fill), |pointer| {
         matches!(pointer, Pointer::Press { .. }).then_some(Message::CloseMenu)
@@ -1739,14 +1860,14 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
     let plain = |label: &'a str, message: Message| {
         button(text(label).size(size).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(soft(p))
             .on_press(message)
     };
     let strong = |label: &'a str, color: Color, fg: Color, message: Option<Message>| {
         button(text(label).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(filled(color, fg))
             .on_press_maybe(message)
     };
@@ -1756,7 +1877,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             .on_input(Message::DialogText)
             .on_submit(Message::DialogSubmit)
             .size(size)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(input(p, true))
     };
     let naming = |heading: &'a str, value: &'a str, confirm: &'a str| {
@@ -1883,7 +2004,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                     .on_input(move |text| Message::Field(kind, text))
                     .on_submit(Message::DialogSubmit)
                     .size(size)
-                    .padding([10, 16])
+                    .padding(roomy(app, 10, 16))
                     .style(input(p, true))
             };
             let ready = (!busy && places::server_address(address).is_some()).then_some(Message::DialogSubmit);
@@ -1971,7 +2092,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             let body = column![
                 title(t!("Open With").into()),
                 field(t!("Search applications"), filter),
-                scrollable(list).height(320).direction(thin()).style(scroll_style(p)),
+                scrollable(list).height(320).direction(thin(app)).style(scroll_style(p)),
             ]
             .spacing(12)
             .align_x(Alignment::Center);
@@ -2000,7 +2121,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             } else {
                 scrollable(row(icons).spacing(4).wrap().vertical_spacing(4))
                     .width(Length::Fill)
-                    .direction(thin())
+                    .direction(thin(app))
                     .style(scroll_style(p))
                     .into()
             };
@@ -2044,12 +2165,12 @@ fn cleaning<'a>(app: &App, found: Option<&'a [Junk]>, chosen: &std::collections:
     let size = app.config.font.size;
     let quiet = |label: &'a str| text(label).size(size).color(p.muted);
     let wide = |label: String| text(label).size(size).align_x(Alignment::Center).width(Length::Fill);
-    let cancel = button(wide(t!("Cancel").into())).width(Length::Fill).padding([10, 16]).style(soft(p)).on_press(Message::CloseDialog);
+    let cancel = button(wide(t!("Cancel").into())).width(Length::Fill).padding(roomy(app, 10, 16)).style(soft(p)).on_press(Message::CloseDialog);
     let sum: u64 = chosen.iter().filter_map(|i| found?.get(*i)).map(|j| j.size).sum();
     let act = |label: String| {
         button(wide(label).font(bold()))
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(filled(p.danger, p.background))
             .on_press_maybe((!chosen.is_empty()).then_some(Message::DialogSubmit))
     };
@@ -2109,7 +2230,7 @@ fn cleaning<'a>(app: &App, found: Option<&'a [Junk]>, chosen: &std::collections:
     let body: El<'a> = match found {
         None => center(quiet(t!("Searching…"))).height(140).into(),
         Some([]) => center(quiet(t!("There is nothing to clean here"))).height(140).into(),
-        Some(_) => container(scrollable(list).width(Length::Fill).direction(thin()).style(scroll_style(p))).max_height(height).into(),
+        Some(_) => container(scrollable(list).width(Length::Fill).direction(thin(app)).style(scroll_style(p))).max_height(height).into(),
     };
     let label = if chosen.is_empty() { t!("Choose what to delete").into() } else { t!("Delete {}", human_size(sum)) };
     column![text(t!("Clean Up")).size(size + 6.0).font(bold()), body, row![cancel, act(label)].spacing(10)]
@@ -2197,7 +2318,7 @@ fn properties<'a>(
         .push(
             button(text(t!("Close")).size(size).align_x(Alignment::Center).width(Length::Fill))
                 .width(Length::Fill)
-                .padding([10, 16])
+                .padding(roomy(app, 10, 16))
                 .style(soft(p))
                 .on_press(Message::CloseDialog),
         )
@@ -2268,7 +2389,7 @@ fn preview<'a>(app: &'a App, entry: &'a Entry, content: Option<&'a Content>, pag
             scrollable(container(text).padding(Padding { top: 12.0, right: 18.0, bottom: 12.0, left: 16.0 }))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .direction(thin())
+                .direction(thin(app))
                 .style(scroll_style(p))
                 .into()
         }
@@ -2290,7 +2411,7 @@ fn preview<'a>(app: &'a App, entry: &'a Entry, content: Option<&'a Content>, pag
             scrollable(column(lines).spacing(7).padding(Padding { top: 12.0, right: 18.0, bottom: 12.0, left: 16.0 }))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .direction(thin())
+                .direction(thin(app))
                 .style(scroll_style(p))
                 .into()
         }
@@ -2318,13 +2439,13 @@ fn preview<'a>(app: &'a App, entry: &'a Entry, content: Option<&'a Content>, pag
     .align_y(Alignment::Center);
     if let Some(Content::Picture { pages: 2.., .. }) = content {
         head = head
-            .push(tool(p, "up", 32.0, Message::PreviewPage(page.saturating_sub(1))))
-            .push(tool(p, "down", 32.0, Message::PreviewPage(page + 1)));
+            .push(tool(app, "up", 32.0, Message::PreviewPage(page.saturating_sub(1))))
+            .push(tool(app, "down", 32.0, Message::PreviewPage(page + 1)));
     }
     if entry.trash.is_none() {
         head = head.push(button(text(t!("Open")).size(size)).padding([7, 16]).style(soft(p)).on_press(Message::DialogSubmit));
     }
-    head = head.push(tool(p, "close", 32.0, Message::CloseDialog));
+    head = head.push(tool(app, "close", 32.0, Message::CloseDialog));
     let body = container(body).width(Length::Fill).height(height).clip(true).style(tinted(p.background, LARGE));
     column![head.height(40), body].spacing(10).into()
 }
@@ -2338,7 +2459,7 @@ fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a
             .on_input(move |text| Message::Field(kind, text))
             .on_submit(Message::DialogSubmit)
             .size(size)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(input(p, true))
     };
     let label = |label: &'a str| text(label).size(size).color(p.muted).width(90.0 * stretch(size));
@@ -2376,12 +2497,12 @@ fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a
     let buttons = row![
         button(text(t!("Cancel")).size(size).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(soft(p))
             .on_press(Message::CloseDialog),
         button(text(act).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding(roomy(app, 10, 16))
             .style(filled(p.accent, p.on_accent))
             .on_press_maybe(ready.then_some(Message::DialogSubmit)),
     ]
@@ -2409,7 +2530,7 @@ fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a
             field(t!("Replace with"), &pattern.replace, Field::Replace)
         ]
         .align_y(Alignment::Center),
-        container(scrollable(list).height(220).width(Length::Fill).direction(thin()).style(scroll_style(p)))
+        container(scrollable(list).height(220).width(Length::Fill).direction(thin(app)).style(scroll_style(p)))
             .padding([12, 16])
             .style(tinted(p.hover(), LARGE)),
         buttons,
@@ -2472,7 +2593,7 @@ fn preferences(app: &App) -> El<'_> {
     let heading = |label: &'static str| text(label).size(size).font(bold()).color(p.accent).width(Length::Fill);
     let chip = |label: String, on: bool, message: Message| -> El<'_> {
         let content = text(label).size(size);
-        let chip = button(content).padding([8, 16]).on_press(message);
+        let chip = button(content).padding(roomy(app, 8, 16)).on_press(message);
         if on { chip.style(filled(p.accent, p.on_accent)).into() } else { chip.style(soft(p)).into() }
     };
     let per_row = if app.size.width > 620.0 { 4 } else { 2 };
@@ -2543,6 +2664,18 @@ fn preferences(app: &App) -> El<'_> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    let large = match app.config.window.touch {
+        AutoBool::Auto(_) => None,
+        AutoBool::Set(on) => Some(on),
+    };
+    let fingers = row![
+        text(t!("Large controls for fingers")).size(size).width(Length::Fill),
+        chip(t!("Automatic").into(), large.is_none(), Message::Set("window", "touch", "auto".into())),
+        chip(t!("On").into(), large == Some(true), Message::Set("window", "touch", true.into())),
+        chip(t!("Off").into(), large == Some(false), Message::Set("window", "touch", false.into())),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     let content = column![
         heading(t!("Opacity")),
         group(app, vec![
@@ -2566,6 +2699,7 @@ fn preferences(app: &App) -> El<'_> {
             toggle(t!("Open with a single click"), app.config.view.single_click, "single_click"),
             toggle(t!("Search in the folders below"), app.config.view.recursive_search, "recursive_search"),
             toggle(t!("Mark changes in Git repositories"), app.config.view.git, "git"),
+            fingers.into(),
             toggle_in("window", t!("Open the last tabs at start"), app.config.window.restore_tabs, "restore_tabs"),
         ]),
         space().height(4),
@@ -2583,7 +2717,7 @@ fn preferences(app: &App) -> El<'_> {
     .align_y(Alignment::Center);
     column![
         text(t!("Preferences")).size(size + 6.0).font(bold()),
-        scrollable(content).height(Length::Fill).direction(thin()).style(scroll_style(p)),
+        scrollable(content).height(Length::Fill).direction(thin(app)).style(scroll_style(p)),
         foot
     ]
     .spacing(14)
@@ -2594,7 +2728,7 @@ fn preferences(app: &App) -> El<'_> {
 /// Rows that touch, with large corners only at the ends of the group.
 fn group<'a>(app: &App, rows: Vec<El<'a>>) -> El<'a> {
     let last = rows.len().saturating_sub(1);
-    let height = app.line() * 1.6 + 20.0;
+    let height = app.fit(app.line() * 1.6 + 20.0, 64.0);
     let color = app.palette.hover();
     column(rows.into_iter().enumerate().map(|(index, content)| {
         let top = if index == 0 { LARGE } else { TINY };
@@ -2668,7 +2802,7 @@ fn shortcuts(app: &App) -> El<'_> {
     }
     column![
         text(t!("Keyboard Shortcuts")).size(size + 6.0).font(bold()),
-        scrollable(list).height(Length::Fill).direction(thin()).style(scroll_style(p)),
+        scrollable(list).height(Length::Fill).direction(thin(app)).style(scroll_style(p)),
     ]
     .spacing(12)
     .align_x(Alignment::Center)

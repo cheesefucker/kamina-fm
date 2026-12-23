@@ -21,14 +21,20 @@ mod places;
 mod preview;
 mod rename;
 mod service;
+mod shell;
 mod state;
 mod symbols;
 mod theme;
 mod thumbs;
+mod touch;
 mod usage;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod ui_tests;
 mod view;
+#[cfg(test)]
+mod wayland_tests;
 mod x11;
 
 use config::{AutoBool, Config};

@@ -378,3 +378,7 @@ There is nothing to clean here = Aquí no hay nada que limpiar
 Choose what to delete = Elige qué eliminar
 Freed {} = Liberado: {}
 without access: {} = sin acceso: {}
+Large controls for fingers = Controles grandes para los dedos
+On = Sí
+Off = No
+More = Más

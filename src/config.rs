@@ -28,6 +28,7 @@ pub struct Window {
     pub opacity: f32,
     pub sidebar_opacity: f32,
     pub decorations: AutoBool,
+    pub touch: AutoBool,
     pub renderer: String,
     pub restore_tabs: bool,
 }
@@ -135,6 +136,7 @@ impl Default for Window {
             opacity: 1.0,
             sidebar_opacity: 1.0,
             decorations: AutoBool::Auto(serde::de::IgnoredAny),
+            touch: AutoBool::Auto(serde::de::IgnoredAny),
             renderer: "auto".into(),
             restore_tabs: false,
         }

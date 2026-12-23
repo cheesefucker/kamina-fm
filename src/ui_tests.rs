@@ -6,22 +6,27 @@ use crate::view::view;
 use iced::advanced::mouse::Button;
 use iced::keyboard::{self, Key, Modifiers, key::Code, key::Named, key::Physical};
 use iced::{Event, Point, Size, event, mouse, window};
+use iced::advanced::renderer::Headless;
 use iced_test::Simulator;
+use iced_test::runtime::{UserInterface, user_interface};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-struct Ui {
-    app: App,
-    root: PathBuf,
-    cursor: Point,
+pub(crate) struct Ui {
+    pub(crate) app: App,
+    pub(crate) root: PathBuf,
+    pub(crate) cursor: Point,
+    /// What the widgets remember, as in a window.
+    cache: user_interface::Cache,
+    renderer: iced::Renderer,
     _temp: tempfile::TempDir,
     runtime: tokio::runtime::Runtime,
 }
 
 impl Ui {
-    fn new(config: &str) -> Self {
+    pub(crate) fn new(config: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let config_dir = temp.path().join("config");
         fs::create_dir_all(&config_dir).unwrap();
@@ -41,12 +46,16 @@ impl Ui {
         let guard = runtime.enter();
         let (app, _) = App::new(config_dir, Start { location: Some(Location::Dir(root.clone())), ..Default::default() });
         drop(guard);
-        let mut ui = Self { app, root, cursor: Point::ORIGIN, _temp: temp, runtime };
+        let font = iced::Settings::default().default_text_size;
+        let renderer = <iced::Renderer as Headless>::new(test_font(), font, None);
+        let renderer = iced::futures::executor::block_on(renderer).unwrap();
+        let cache = user_interface::Cache::default();
+        let mut ui = Self { app, root, cursor: Point::ORIGIN, cache, renderer, _temp: temp, runtime };
         ui.load();
         ui
     }
 
-    fn send(&mut self, message: Message) {
+    pub(crate) fn send(&mut self, message: Message) {
         let guard = self.runtime.enter();
         let before = (self.app.tab().id, self.app.tab().location.clone());
         let _ = self.app.update(message);
@@ -56,7 +65,7 @@ impl Ui {
         }
     }
 
-    fn load(&mut self) {
+    pub(crate) fn load(&mut self) {
         let (id, location) = (self.app.tab().id, self.app.tab().location.clone());
         let list = match &location {
             Location::Usage(path) => match self.app.usage_here() {
@@ -69,23 +78,33 @@ impl Ui {
         let _ = self.app.loaded(id, &location, result);
     }
 
-    fn events(&mut self, events: &[Event]) {
-        let settings = iced::Settings { default_font: test_font(), ..Default::default() };
-        let mut simulator = Simulator::with_size(settings, self.app.size, view(&self.app));
-        simulator.point_at(self.cursor);
-        let _ = simulator.simulate(events.to_vec());
-        let messages: Vec<_> = simulator.into_messages().collect();
-        for message in messages {
-            self.send(message);
+    /// Every event meets an interface that already knows what the one before did.
+    pub(crate) fn events(&mut self, events: &[Event]) {
+        for event in events {
+            let cache = std::mem::take(&mut self.cache);
+            let mut interface = UserInterface::build(view(&self.app), self.app.size, cache, &mut self.renderer);
+            let mut messages = Vec::new();
+            let cursor = mouse::Cursor::Available(self.cursor);
+            let _ = interface.update(
+                std::slice::from_ref(event),
+                cursor,
+                &mut self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            self.cache = interface.into_cache();
+            for message in messages {
+                self.send(message);
+            }
         }
     }
 
-    fn move_to(&mut self, to: Point) {
+    pub(crate) fn move_to(&mut self, to: Point) {
         self.cursor = to;
         self.events(&[Event::Mouse(mouse::Event::CursorMoved { position: to })]);
     }
 
-    fn click(&mut self, at: Point, button: Button) {
+    pub(crate) fn click(&mut self, at: Point, button: Button) {
         self.move_to(at);
         self.events(&[
             Event::Mouse(mouse::Event::ButtonPressed(button)),
@@ -93,7 +112,7 @@ impl Ui {
         ]);
     }
 
-    fn press(&mut self, key: Key, physical: Code, mods: Modifiers) {
+    pub(crate) fn press(&mut self, key: Key, physical: Code, mods: Modifiers) {
         let text = match &key {
             Key::Character(c) if !mods.control() => Some(c.clone()),
             _ => None,
@@ -114,22 +133,22 @@ impl Ui {
         self.send(Message::Mods(Modifiers::empty()));
     }
 
-    fn named(&mut self, key: Named) {
+    pub(crate) fn named(&mut self, key: Named) {
         self.press(Key::Named(key), Code::F35, Modifiers::empty());
     }
 
-    fn item(&self, name: &str) -> Point {
+    pub(crate) fn item(&self, name: &str) -> Point {
         let index = self.app.tab().shown.iter().position(|e| e.name == name).unwrap();
         let at = self.app.geometry().rect(index).center();
         let origin = self.app.pane_origin();
         Point::new(origin.x + at.x, origin.y + at.y - self.app.tab().scroll)
     }
 
-    fn selected(&self) -> Vec<String> {
+    pub(crate) fn selected(&self) -> Vec<String> {
         self.app.selection().iter().map(|e| e.name.clone()).collect()
     }
 
-    fn shot(&mut self, name: &str) {
+    pub(crate) fn shot(&mut self, name: &str) {
         let Some(dir) = std::env::var_os("KAMINA_SHOTS") else { return };
         let settings = iced::Settings { default_font: test_font(), ..Default::default() };
         let mut simulator = Simulator::with_size(settings, self.app.size, view(&self.app));
@@ -139,14 +158,14 @@ impl Ui {
     }
 }
 
-fn test_font() -> iced::Font {
+pub(crate) fn test_font() -> iced::Font {
     match crate::font() {
         iced::Font::DEFAULT => iced::Font::with_name("Adwaita Sans"),
         font => font,
     }
 }
 
-fn wait(what: impl Fn() -> bool) {
+pub(crate) fn wait(what: impl Fn() -> bool) {
     let start = Instant::now();
     while !what() {
         assert!(start.elapsed() < Duration::from_secs(5), "timed out");
@@ -437,7 +456,7 @@ fn two_fingers_go_back_and_forward() {
     ui.events(&fingers(&[(30.0, 2.0), (30.0, 0.0)]));
     assert!(ui.app.swipe_shift().0 > 40.0 && !ui.app.swipe_shift().1);
     ui.shot("swipe");
-    ui.events(&fingers(&[(30.0, 2.0), (0.0, 0.0)]));
+    ui.events(&fingers(&[(-40.0, 2.0), (0.0, 0.0)]));
     assert_eq!(ui.app.title(), "Music");
     assert_eq!(ui.app.swipe_shift().0, 0.0);
     ui.events(&fingers(&[(60.0, 2.0), (60.0, 0.0), (0.0, 0.0)]));

@@ -25,6 +25,8 @@ opacity = 1.0
 sidebar_opacity = 1.0
 # "auto" (none on tiling compositors), true or false
 decorations = "auto"
+# Large controls for fingers and a pen: "auto" (while chili-shell is in its tablet mode), true or false
+touch = "auto"
 # "auto", "gpu" or "software" (less memory, but no transparency). Needs a restart.
 renderer = "auto"
 # Opens the tabs of the last time, when started without a folder

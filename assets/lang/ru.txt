@@ -378,3 +378,7 @@ There is nothing to clean here = Здесь нечего чистить
 Choose what to delete = Выберите, что удалить
 Freed {} = Освобождено {}
 without access: {} = недоступно: {}
+Large controls for fingers = Крупные элементы для пальцев
+On = Вкл
+Off = Выкл
+More = Ещё
