@@ -205,6 +205,21 @@ fn a_held_file_is_carried() {
 }
 
 #[test]
+fn the_mouse_goes_on_after_a_drag_to_other_windows() {
+    let mut ui = Ui::new("");
+    let (song, notes) = (ui.item("song.mp3"), ui.item("notes.txt"));
+    ui.events(&[down(ONE, song), after(HOLD), to(ONE, song + Vector::new(30.0, 0.0))]);
+    // The compositor has it now, and the finger is never heard of again.
+    crate::hit::release();
+    ui.app.drag = Drag::None;
+    ui.click(notes, Button::Left);
+    assert_eq!(ui.selected(), ["notes.txt"]);
+    let music = ui.item("Music");
+    tap(&mut ui, music);
+    assert_eq!(ui.app.title(), "Music");
+}
+
+#[test]
 fn menus_of_the_filters_open() {
     for finger in [false, true] {
         let mut ui = Ui::new("");

@@ -73,6 +73,11 @@ pub fn release() {
     GRAB.set(GRAB.get() + 1);
 }
 
+/// Changes whenever held buttons were forgotten.
+pub fn grabs() -> u64 {
+    GRAB.get()
+}
+
 #[derive(Default)]
 struct State {
     grab: u64,

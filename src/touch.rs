@@ -299,6 +299,7 @@ impl Nib {
 struct State {
     fingers: Fingers,
     pen: Nib,
+    grab: u64,
     /// The mouse is where a finger left it, and must not light anything up there.
     away: bool,
 }
@@ -376,6 +377,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Touch<'_> {
         viewport: &Rectangle,
     ) {
         let state: &mut State = tree.state.downcast_mut();
+        // A drag that left for other windows took the finger or the pen along.
+        if state.grab != crate::hit::grabs() {
+            *state = State { grab: crate::hit::grabs(), away: state.away, ..State::default() };
+        }
         let child = &mut tree.children[0];
         let (content, source) = (&mut self.content, self.source);
         // Every step has a shell of its own, as a captured event would hide the next ones.

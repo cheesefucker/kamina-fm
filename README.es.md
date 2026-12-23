@@ -32,6 +32,7 @@
 - **Se maneja con el teclado.** Puedes cambiar todos los atajos, también con secuencias como `g g`, y funcionan con cualquier distribución de teclado. Escribe una ruta con autocompletado, o simplemente empieza a escribir para buscar.
 - **Trabaja con archivos comprimidos.** Comprime en ZIP, 7z y tar (gzip, xz, zstd), y los descomprime junto con bzip2, también los ZIP y 7z con contraseña. RAR, ISO y otros formatos menos comunes se descomprimen con `bsdtar`.
 - **Entiende el panel táctil.** Dos dedos a la derecha para volver atrás, a la izquierda para avanzar.
+- **Funciona con los dedos y con un lápiz.** Las listas se deslizan con inercia, mantener pulsado un archivo lo selecciona y en una tableta los controles son grandes. [Más sobre tabletas](#tabletas-y-lápiz)
 - **Tiene lo de cada día.** Cuadrícula y lista, pestañas, miniaturas, marcadores, unidades, papelera, deshacer, una terminal en la carpeta actual y tus propios comandos en el menú.
 
 Kamina también puede:
@@ -140,6 +141,26 @@ Desde entonces Kamina abre las carpetas, responde a «Mostrar en la carpeta» y 
 | `Ctrl+,` / `F1` | Preferencias / todos los atajos |
 
 Al arrastrar, los archivos se mueven dentro de la misma unidad y se copian a otra. Mantén `Ctrl` para copiar o `Shift` para mover. Los archivos se pueden arrastrar a otros programas y desde ellos, por ejemplo a un navegador o un chat.
+
+## Tabletas y lápiz
+
+| Gesto | Acción |
+| --- | --- |
+| tocar | Abrir |
+| mantener pulsado | En modo tableta, seleccionar; después se añaden archivos tocándolos. Si no, abrir el menú |
+| mantener y arrastrar | Mover archivos, también a otras ventanas |
+| mantener pulsado un lugar vacío | Menú de la carpeta |
+| deslizar a la derecha / izquierda | Atrás / adelante |
+| separar / juntar dos dedos | Tamaño de los iconos |
+
+El lápiz funciona como un ratón: selecciona dibujando un marco y su botón abre el menú. En modo tableta abre los archivos con un solo toque.
+
+En modo tableta los controles son más grandes, y una barra debajo de los archivos copia, corta, renombra y elimina lo seleccionado. En ventanas estrechas la barra lateral se abre con un botón. El modo sigue por sí solo a [chili-shell](https://github.com/cheesefucker/chili-shell), incluido su gesto para volver desde el borde de la pantalla. Sin chili-shell se activa en **Preferencias** o en el archivo de ajustes:
+
+```toml
+[window]
+touch = true
+```
 
 ## Ajustes
 

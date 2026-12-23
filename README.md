@@ -32,6 +32,7 @@
 - **Is driven from the keyboard.** Every shortcut can be changed, including sequences like `g g`, and they work in any keyboard layout. Type a path with completion, or just start typing to search.
 - **Handles archives.** Packs ZIP, 7z and tar (gzip, xz, zstd), and unpacks them along with bzip2, also when ZIP and 7z are protected by a password. RAR, ISO and other rare formats are unpacked with `bsdtar`.
 - **Understands a touchpad.** Two fingers to the right go back, to the left go forward.
+- **Works with fingers and a pen.** Lists scroll and glide, holding a file selects it, and a tablet gets large controls. [More about tablets](#tablets-and-a-pen)
 - **Has the everyday things.** Grid and list, tabs, thumbnails, bookmarks, drives, trash, undo, a terminal in the current folder and your own commands in the menu.
 
 Kamina can also:
@@ -140,6 +141,26 @@ Kamina then opens folders, answers "Show in folder" and chooses files for progra
 | `Ctrl+,` / `F1` | Preferences / all shortcuts |
 
 Dragging moves files on the same drive and copies them to another one. Hold `Ctrl` to copy or `Shift` to move. Files can be dragged to other programs and from them, for example into a browser or a chat.
+
+## Tablets and a pen
+
+| Gesture | Action |
+| --- | --- |
+| tap | Open |
+| hold | Tablet mode: select, then add files with taps. Otherwise: open the menu |
+| hold and drag | Move files, also to other windows |
+| hold an empty place | Menu of the folder |
+| swipe right / left | Back / forward |
+| two fingers apart / together | Size of the icons |
+
+A pen works like a mouse: it selects by drawing a frame, and its button opens the menu. In tablet mode it opens files with one tap.
+
+In tablet mode controls are larger, and a bar below the files copies, moves, renames and deletes what is selected. Narrow windows show the sidebar on demand. The mode follows [chili-shell](https://github.com/cheesefucker/chili-shell) by itself, including its swipe back from the edge of the screen. Without chili-shell turn it on in **Preferences** or in the settings file:
+
+```toml
+[window]
+touch = true
+```
 
 ## Settings
 
