@@ -407,9 +407,22 @@ fn gallery() {
         ui.send(Message::SetTheme(theme.into()));
         ui.shot(&format!("grid-{theme}"));
     }
-    if ui.app.themes.iter().any(|t| t.id == "caelestia") {
-        ui.send(Message::SetTheme("caelestia".into()));
-        ui.shot("grid-caelestia");
+    if ui.app.themes.iter().any(|t| t.id == "chili") {
+        ui.send(Message::SetTheme("chili".into()));
+        ui.shot("grid-chili");
+        ui.click(at, Button::Right);
+        ui.shot("chili-menu");
+        ui.send(Message::CloseMenu);
+        ui.send(Message::Act(Action::ViewList));
+        ui.shot("chili-list");
+        ui.send(Message::Act(Action::ViewGrid));
+        ui.send(Message::Act(Action::Preferences));
+        ui.shot("chili-preferences");
+        ui.send(Message::CloseDialog);
+        ui.send(Message::Act(Action::NewFolder));
+        ui.shot("chili-dialog");
+        ui.send(Message::CloseDialog);
+        ui.send(Message::SetTheme("rose-pine-dawn".into()));
     }
     ui.click(at, Button::Right);
     ui.shot("big-menu");

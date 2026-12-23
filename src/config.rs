@@ -113,7 +113,7 @@ pub struct Command {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: "adwaita-dark".into(),
+            theme: "auto".into(),
             icon_theme: "kamina".into(),
             terminal: "auto".into(),
             language: "auto".into(),

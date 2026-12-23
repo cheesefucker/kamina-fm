@@ -189,6 +189,7 @@ fn tool<'a>(app: &App, name: &'static str, size: f32, message: Message) -> El<'a
 fn flat(p: &Palette, on: bool, radius: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
     let (idle, hover, pressed, fg, muted) =
         (if on { p.selection() } else { Color::TRANSPARENT }, p.hover(), p.pressed(), if on { p.on_selection() } else { p.text }, p.muted);
+    let (radius, line) = (p.round(radius), if p.lines { p.border() } else { Color::TRANSPARENT });
     move |_, status| button::Style {
         background: Some(Background::Color(match status {
             button::Status::Hovered if !on => hover,
@@ -196,14 +197,29 @@ fn flat(p: &Palette, on: bool, radius: f32) -> impl Fn(&iced::Theme, button::Sta
             _ => idle,
         })),
         text_color: if status == button::Status::Disabled { alpha(muted, 0.5) } else { fg },
-        border: border::rounded(radius),
+        border: match status {
+            button::Status::Hovered | button::Status::Pressed if !on => edge(line, radius),
+            _ => border::rounded(radius),
+        },
         ..Default::default()
     }
 }
 
+/// A thin line around something, if it has a color.
+fn edge<R: Into<border::Radius>>(color: Color, radius: R) -> Border {
+    Border { color, width: if color.a > 0.0 { 1.0 } else { 0.0 }, radius: radius.into() }
+}
+
 /// A button that stands out less than a filled one.
 fn soft(p: &Palette) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
-    let (idle, hover, pressed, fg) = (alpha(p.text, 0.09), alpha(p.text, 0.15), alpha(p.text, 0.2), p.text);
+    let fg = p.text;
+    let (idle, hover, pressed) = if p.lines {
+        (Color::TRANSPARENT, p.hover(), p.pressed())
+    } else {
+        (alpha(fg, 0.09), alpha(fg, 0.15), alpha(fg, 0.2))
+    };
+    let (radius, line, lit) =
+        (p.round(FULL), if p.lines { p.border() } else { Color::TRANSPARENT }, if p.lines { fg } else { Color::TRANSPARENT });
     move |_, status| button::Style {
         background: Some(Background::Color(match status {
             button::Status::Hovered => hover,
@@ -211,12 +227,13 @@ fn soft(p: &Palette) -> impl Fn(&iced::Theme, button::Status) -> button::Style +
             _ => idle,
         })),
         text_color: fg,
-        border: border::rounded(FULL),
+        border: edge(if status == button::Status::Active { line } else { lit }, radius),
         ..Default::default()
     }
 }
 
-fn filled(color: Color, fg: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+fn filled(p: &Palette, color: Color, fg: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
+    let radius = p.round(FULL);
     move |_, status| button::Style {
         background: Some(Background::Color(match status {
             button::Status::Hovered => mix(color, fg, 0.08),
@@ -225,17 +242,28 @@ fn filled(color: Color, fg: Color) -> impl Fn(&iced::Theme, button::Status) -> b
             button::Status::Active => color,
         })),
         text_color: fg,
-        border: border::rounded(FULL),
+        border: border::rounded(radius),
         ..Default::default()
     }
 }
 
+/// The colors of what is on or comes first. With lines it shines like the letters.
+fn lit(p: &Palette) -> (Color, Color) {
+    if p.lines { (p.text, p.background) } else { (p.accent, p.on_accent) }
+}
+
+fn primary(p: &Palette) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
+    let (color, fg) = lit(p);
+    filled(p, color, fg)
+}
+
 fn card(p: &Palette, radius: f32) -> impl Fn(&iced::Theme) -> container::Style + use<> {
-    let (bg, fg) = (p.surface, p.text);
+    let (bg, fg) = (if p.lines { p.background } else { p.surface }, p.text);
+    let border = edge(if p.lines { p.border() } else { Color::TRANSPARENT }, p.corner(radius));
     move |_| container::Style {
         background: Some(bg.into()),
         text_color: Some(fg),
-        border: border::rounded(radius),
+        border,
         shadow: Shadow { color: alpha(Color::BLACK, 0.3), offset: Vector::new(0.0, 3.0), blur_radius: 14.0 },
         ..Default::default()
     }
@@ -250,17 +278,32 @@ fn tinted<R: Into<border::Radius>>(color: Color, radius: R) -> impl Fn(&iced::Th
     }
 }
 
+/// A field or a group of rows: a shade, or a line around it.
+fn plate<R: Into<border::Radius>>(p: &Palette, radius: R) -> impl Fn(&iced::Theme) -> container::Style + use<R> {
+    let r = radius.into();
+    let radius = border::Radius {
+        top_left: p.round(r.top_left),
+        top_right: p.round(r.top_right),
+        bottom_right: p.round(r.bottom_right),
+        bottom_left: p.round(r.bottom_left),
+    };
+    let (bg, line) = if p.lines { (Color::TRANSPARENT, p.border()) } else { (p.hover(), Color::TRANSPARENT) };
+    move |_| container::Style { background: Some(bg.into()), border: edge(line, radius), ..Default::default() }
+}
+
 fn input(p: &Palette, boxed: bool) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style + use<> {
     let (bg, fg, muted, accent, selection) =
-        (p.hover(), p.text, p.muted, p.accent, alpha(p.accent, 0.4));
+        (if p.lines { Color::TRANSPARENT } else { p.hover() }, p.text, p.muted, p.accent, alpha(p.accent, 0.4));
+    let (idle, width, radius) =
+        if p.lines { (edge(p.border(), 0.0), 1.0, p.round(FULL)) } else { (Border::default(), 2.0, FULL) };
     move |_, status| {
         let focused = matches!(status, text_input::Status::Focused { .. });
         text_input::Style {
             background: if boxed { bg.into() } else { Color::TRANSPARENT.into() },
             border: Border {
-                color: if focused { accent } else { Color::TRANSPARENT },
-                width: if focused { 2.0 } else { 0.0 },
-                radius: (if boxed { FULL } else { 0.0 }).into(),
+                color: if focused { accent } else { idle.color },
+                width: if focused { width } else { idle.width },
+                radius: (if boxed { radius } else { 0.0 }).into(),
             },
             icon: muted,
             placeholder: muted,
@@ -352,10 +395,11 @@ pub fn view(app: &App) -> El<'_> {
     let top = app.header() + if app.tabs.len() > 1 { app.tabs_height() } else { 0.0 };
     let frame = frame(
         Padding { top, right: GAP, bottom: GAP + app.foot(), left: app.sidebar_width() + GAP },
-        LARGE,
+        p.corner(LARGE),
         alpha(p.background, app.config.window.opacity),
         alpha(p.sidebar, app.config.window.sidebar_opacity),
-    );
+    )
+    .line(if p.lines { p.border() } else { Color::TRANSPARENT });
     let side: El<'_> = if app.sidebar_width() > 0.0 { sidebar(app) } else { space().into() };
     let base = stack![frame, row![side, content]];
 
@@ -375,9 +419,10 @@ pub fn view(app: &App) -> El<'_> {
 /// Outlines the files while a drop would add to this folder.
 fn drop_frame(app: &App) -> El<'_> {
     let accent = if app.drop_here() { app.palette.accent } else { Color::TRANSPARENT };
+    let radius = app.palette.corner(LARGE);
     let frame = container(space()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
         background: Some(alpha(accent, accent.a * 0.06).into()),
-        border: Border { color: accent, width: 2.0, radius: LARGE.into() },
+        border: Border { color: accent, width: 2.0, radius: radius.into() },
         ..Default::default()
     });
     frame.into()
@@ -460,7 +505,7 @@ fn search_message(app: &App) -> Message {
 
 fn bar_box<'a>(app: &App, content: impl Into<El<'a>>) -> El<'a> {
     let p = &app.palette;
-    container(content).width(Length::Fill).height(bar_height(app)).align_y(Alignment::Center).style(tinted(p.hover(), FULL)).into()
+    container(content).width(Length::Fill).height(bar_height(app)).align_y(Alignment::Center).style(plate(p, FULL)).into()
 }
 
 fn search_bar(app: &App) -> El<'_> {
@@ -595,10 +640,8 @@ fn tabs(app: &App) -> El<'_> {
         let close = tool(app, "close", 24.0, Message::CloseTab(index));
         let label = text(shorten(&tab.location.title(), (width - app.fit(64.0, 100.0)).max(10.0), size)).size(size).color(color);
         let content = row![space().width(app.fit(28.0, 48.0)), center(label), close, space().width(4)].align_y(Alignment::Center);
-        let body = container(content).width(Length::Fill).height(app.tabs_height() - 8.0).style(tinted(
-            if active { p.selection() } else { p.hover() },
-            FULL,
-        ));
+        let body = container(content).width(Length::Fill).height(app.tabs_height() - 8.0);
+        let body = if active { body.style(tinted(p.selection(), p.round(FULL))) } else { body.style(plate(p, FULL)) };
         hit(body, move |pointer| match pointer {
             Pointer::Press { button: mouse::Button::Left, .. } if !active => Some(Message::Tab(index)),
             Pointer::Press { button: mouse::Button::Middle, .. } => Some(Message::CloseTab(index)),
@@ -617,7 +660,7 @@ fn banner(app: &App) -> El<'_> {
     let content = row![
         text(t!("Items in the trash can be restored")).size(size).color(p.muted).width(Length::Fill).wrapping(text::Wrapping::None),
         button(text(t!("Restore")).size(size)).padding([8, 18]).style(flat(p, restore.is_some(), FULL)).on_press_maybe(restore),
-        button(text(t!("Empty Trash…")).size(size)).padding([8, 18]).style(filled(p.danger, p.background)).on_press_maybe(empty),
+        button(text(t!("Empty Trash…")).size(size)).padding([8, 18]).style(filled(p, p.danger, p.background)).on_press_maybe(empty),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -655,7 +698,7 @@ fn usage_bar(app: &App) -> El<'_> {
     }
     let clean = button(text(t!("Clean Up…")).size(size).wrapping(text::Wrapping::None))
         .padding([8, 18])
-        .style(filled(p.accent, p.on_accent))
+        .style(primary(p))
         .on_press_maybe(folder.map(|_| Message::Act(Action::Clean)));
     let files = button(text(t!("Show Files")).size(size).wrapping(text::Wrapping::None))
         .padding([8, 18])
@@ -785,7 +828,7 @@ fn chooser(app: &App) -> El<'_> {
         .push(
             button(text(chooser.accept()).size(size).font(bold()))
                 .padding(roomy(app, 9, 22))
-                .style(filled(p.accent, p.on_accent))
+                .style(primary(p))
                 .on_press_maybe(ready.then_some(Message::Chosen)),
         );
     container(bar).height(app.foot()).padding(Padding { top: GAP, ..Padding::ZERO }).align_y(Alignment::Center).into()
@@ -1047,7 +1090,7 @@ fn git_line<'a>(app: &'a App, repo: &'a git::Repo) -> El<'a> {
     }
     if let Some(state) = repo.doing {
         used += text_width(doing(state), size - 1.0) + 32.0;
-        bar = bar.push(pill(doing(state), size - 1.0, p.danger));
+        bar = bar.push(pill(p, doing(state), size - 1.0, p.danger));
     }
     for status in MARKS {
         let number = repo.count(status);
@@ -1083,10 +1126,10 @@ fn git_line<'a>(app: &'a App, repo: &'a git::Repo) -> El<'a> {
 }
 
 /// A word on a light shade of its color.
-fn pill<'a>(label: &'a str, size: f32, color: Color) -> El<'a> {
+fn pill<'a>(p: &Palette, label: &'a str, size: f32, color: Color) -> El<'a> {
     container(text(label).size(size).color(color).wrapping(text::Wrapping::None))
         .padding([3, 10])
-        .style(tinted(alpha(color, 0.16), FULL))
+        .style(tinted(alpha(color, 0.16), p.round(FULL)))
         .into()
 }
 
@@ -1111,10 +1154,10 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
     .spacing(8)
     .align_y(Alignment::Center);
     if repo.branch.is_none() {
-        name = name.push(pill(t!("no branch"), size - 1.0, p.muted));
+        name = name.push(pill(p, t!("no branch"), size - 1.0, p.muted));
     }
     if let Some(state) = repo.doing {
-        name = name.push(pill(doing(state), size - 1.0, p.danger));
+        name = name.push(pill(p, doing(state), size - 1.0, p.danger));
     }
     let tracking = match &repo.upstream {
         None => t!("not set").to_string(),
@@ -1146,7 +1189,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
     }
     let chip = |label: String, to: GitPart| {
         let chip = button(text(label).size(size)).padding(roomy(app, 8, 16)).on_press(Message::GitPart(to));
-        if part == to { chip.style(filled(p.accent, p.on_accent)) } else { chip.style(soft(p)) }
+        if part == to { chip.style(primary(p)) } else { chip.style(soft(p)) }
     };
     let commits = details.map_or(String::new(), |d| format!(" {}", d.commits));
     let branches = details.map_or(String::new(), |d| format!(" {}", d.branches.len()));
@@ -1189,7 +1232,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
                 if let Some((added, removed)) = details.and_then(|d| d.lines.get(&change.path)) {
                     line = line.push(lines(*added, *removed));
                 }
-                let line = line.push(pill(label, size - 2.0, color));
+                let line = line.push(pill(p, label, size - 2.0, color));
                 let show = Message::GitShow(change.path.clone());
                 list = list.push(button(line).width(Length::Fill).padding([5, 8]).style(flat(p, false, MEDIUM)).on_press(show));
             }
@@ -1209,7 +1252,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
                     .align_y(Alignment::Center);
                 if !refs.is_empty() {
                     let label = text(refs).size(size - 2.0).color(p.accent).wrapping(text::Wrapping::None);
-                    top = top.push(container(label).padding([2, 8]).style(tinted(alpha(p.accent, 0.16), FULL)));
+                    top = top.push(container(label).padding([2, 8]).style(tinted(alpha(p.accent, 0.16), p.round(FULL))));
                 }
                 let about = format!("{} · {} · {}", commit.id, commit.author, human_time(commit.time));
                 let about = text(shorten(&about, inner - 60.0, size - 1.0)).size(size - 1.0).color(p.muted);
@@ -1237,7 +1280,7 @@ fn git_dialog<'a>(app: &'a App, part: GitPart, details: Option<&'a git::Details>
         .padding([10, 16])
         .style(soft(p))
         .on_press(Message::CloseDialog);
-    column![name, facts, parts, container(list).padding([10, 10]).style(tinted(p.hover(), LARGE)), close].spacing(14).into()
+    column![name, facts, parts, container(list).padding([10, 10]).style(plate(p, LARGE)), close].spacing(14).into()
 }
 
 fn item_style(app: &App, index: usize) -> impl Fn(&iced::Theme) -> container::Style + use<> {
@@ -1256,11 +1299,18 @@ fn item_style(app: &App, index: usize) -> impl Fn(&iced::Theme) -> container::St
     } else {
         Color::TRANSPARENT
     };
-    let line = if target || cursor { p.accent } else { Color::TRANSPARENT };
-    let radius = if tab.mode == Mode::Grid { LARGE } else { MEDIUM };
+    let line = if target || cursor {
+        p.accent
+    } else if hovered && p.lines && !selected {
+        p.border()
+    } else {
+        Color::TRANSPARENT
+    };
+    let width = if p.lines { 1.0 } else { 1.5 };
+    let radius = p.round(if tab.mode == Mode::Grid { LARGE } else { MEDIUM });
     move |_| container::Style {
         background: Some(background.into()),
-        border: Border { color: line, width: if line.a > 0.0 { 1.5 } else { 0.0 }, radius: radius.into() },
+        border: Border { color: line, width: if line.a > 0.0 { width } else { 0.0 }, radius: radius.into() },
         ..Default::default()
     }
 }
@@ -1291,6 +1341,8 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
     let entry = &app.tab().shown[index];
     let size = app.config.font.size;
     let widths = columns(app);
+    let chosen = p.lines && app.tab().selected.contains(&entry.path);
+    let quiet = if chosen { p.on_selection() } else { p.muted };
     let icon = app.fit((app.line() * 1.3).round(), (app.line() * 1.8).round());
     let room = geo.cell.width - widths.size - widths.kind - widths.modified - icon - 38.0;
     let color = name_color(app, entry);
@@ -1304,7 +1356,7 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
         let (icon_name, label, color) = mark(p, *status);
         let wide = text_width(label, size - 2.0) + 30.0;
         if room > 260.0 {
-            badges = badges.push(pill(label, size - 2.0, color));
+            badges = badges.push(pill(p, label, size - 2.0, color));
             taken += wide;
         } else {
             badges = badges.push(badge(p, icon_name, icon.min(26.0), color));
@@ -1333,7 +1385,7 @@ fn list_row(app: &App, geo: Geometry, index: usize) -> El<'_> {
     ] {
         if width > 0.0 {
             content = content.push(
-                container(text(shorten(&value, width - 16.0, size - 1.0)).size(size - 1.0).color(p.muted).wrapping(text::Wrapping::None))
+                container(text(shorten(&value, width - 16.0, size - 1.0)).size(size - 1.0).color(quiet).wrapping(text::Wrapping::None))
                     .width(width)
                     .padding([0, 10]),
             );
@@ -1432,11 +1484,11 @@ fn place<'a>(
 type ButtonStyle = Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>;
 
 fn flat_target(p: &Palette) -> ButtonStyle {
-    let (bg, fg) = (alpha(p.accent, 0.5), p.text);
+    let (bg, fg, radius) = (alpha(p.accent, 0.5), p.text, p.round(FULL));
     Box::new(move |_, _| button::Style {
         background: Some(bg.into()),
         text_color: fg,
-        border: border::rounded(FULL),
+        border: border::rounded(radius),
         ..Default::default()
     })
 }
@@ -1457,9 +1509,10 @@ fn drawer(app: &App) -> Option<El<'_>> {
     }
     let p = &app.palette;
     let color = Color { a: 1.0, ..p.sidebar };
+    let border = edge(if p.lines { p.border() } else { Color::TRANSPARENT }, border::right(p.corner(LARGE)));
     let body = container(places_list(app)).height(Length::Fill).style(move |_| container::Style {
         background: Some(color.into()),
-        border: border::rounded(border::right(LARGE)),
+        border,
         shadow: Shadow { color: alpha(Color::BLACK, 0.4), offset: Vector::ZERO, blur_radius: 24.0 },
         ..Default::default()
     });
@@ -1522,7 +1575,7 @@ fn deeds(app: &App) -> El<'_> {
         let width = if words { width.max(64.0) } else { least };
         bar = bar.push(button(center(content)).width(width).height(height).padding(0).style(flat(p, false, LARGE)).on_press(message));
     }
-    let bar = container(bar.height(Length::Fill)).padding([0, 6]).height(height + GAP).style(tinted(p.hover(), LARGE));
+    let bar = container(bar.height(Length::Fill)).padding([0, 6]).height(height + GAP).style(plate(p, LARGE));
     container(bar).height(app::DEEDS).padding(Padding { top: GAP, ..Padding::ZERO }).into()
 }
 
@@ -1611,10 +1664,18 @@ fn status(app: &App) -> El<'_> {
     if let Some(label) = summary(app).filter(|_| !app.deeds()) {
         // Grows out of the frame, so it has the color of the frame and rounded inner corners.
         let color = alpha(p.sidebar, app.config.window.sidebar_opacity);
-        let radius = border::Radius { top_left: LARGE, bottom_right: LARGE, ..Default::default() };
-        let body = container(text(label).size(size)).padding([8, 16]).style(tinted(color, radius));
-        let notch = column![fillet(LARGE, color), row![fillet(LARGE, color), body].align_y(Alignment::End)];
-        corner = corner.push(appear(app, notch.align_x(Alignment::End), 0, 0.0, GAP));
+        let large = p.corner(LARGE);
+        let radius = border::Radius { top_left: large, bottom_right: large, ..Default::default() };
+        let body = container(text(label).size(size)).padding([8, 16]);
+        let notch: El<'_> = if p.lines {
+            let border = edge(p.border(), radius);
+            let style = move |_: &iced::Theme| container::Style { background: Some(color.into()), border, ..Default::default() };
+            body.style(style).into()
+        } else {
+            let body = body.style(tinted(color, radius));
+            column![fillet(large, color), row![fillet(large, color), body].align_y(Alignment::End)].align_x(Alignment::End).into()
+        };
+        corner = corner.push(appear(app, notch, 0, 0.0, GAP));
     }
     container(corner)
         .width(Length::Fill)
@@ -1656,7 +1717,7 @@ fn ghost(app: &App) -> Option<El<'_>> {
     let origin = app.pane_origin();
     let pill = container(text(label).size(app.config.font.size).color(p.on_accent))
         .padding([7, 16])
-        .style(tinted(p.accent, FULL));
+        .style(tinted(p.accent, p.round(FULL)));
     Some(pin(pill).x((origin.x + at.x + 14.0).max(0.0)).y((origin.y + at.y + 10.0).max(0.0)).into())
 }
 
@@ -1749,7 +1810,7 @@ fn menu<'a>(app: &'a App, menu: &'a Menu, leaving: bool) -> El<'a> {
                 let mut content = row![mark].spacing(12).height(Length::Fill).align_y(Alignment::Center);
                 let (top, bottom) =
                     (if index == 0 { MEDIUM } else { TINY }, if index == last { MEDIUM } else { TINY });
-                let radius = if on { MEDIUM.into() } else { border::top(top).bottom(bottom) };
+                let radius = if on || p.lines { p.round(MEDIUM).into() } else { border::top(top).bottom(bottom) };
                 let style = flat(p, on, TINY);
                 content = content.push(
                     text(label).size(size).color(color).width(Length::Fill).wrapping(text::Wrapping::None),
@@ -1868,7 +1929,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         button(text(label).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
             .padding(roomy(app, 10, 16))
-            .style(filled(color, fg))
+            .style(filled(p, color, fg))
             .on_press_maybe(message)
     };
     let field = |placeholder: &'a str, value: &str| {
@@ -1889,7 +1950,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                 let on = each == *format;
                 let chip = button(text(each.ext()).size(size - 1.0)).padding([7, 13]).on_press(Message::Format(each));
                 formats = formats.push(if on {
-                    chip.style(filled(p.accent, p.on_accent))
+                    chip.style(primary(p))
                 } else {
                     chip.style(soft(p))
                 });
@@ -1903,7 +1964,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         .push(
             row![
                 plain(t!("Cancel"), Message::CloseDialog),
-                strong(confirm, p.accent, p.on_accent, problem.is_none().then_some(Message::DialogSubmit))
+                strong(confirm, lit(p).0, lit(p).1, problem.is_none().then_some(Message::DialogSubmit))
             ]
             .spacing(10),
         )
@@ -1919,7 +1980,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
         Dialog::ExtractTo { text: value, .. } => {
             let buttons = row![
                 plain(t!("Cancel"), Message::CloseDialog),
-                strong(t!("Extract"), p.accent, p.on_accent, Some(Message::DialogSubmit))
+                strong(t!("Extract"), lit(p).0, lit(p).1, Some(Message::DialogSubmit))
             ];
             let body = column![
                 title(t!("Extract To").into()),
@@ -1934,7 +1995,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
             let ready = (!value.is_empty()).then_some(Message::DialogSubmit);
             let buttons = row![
                 plain(t!("Cancel"), Message::CloseDialog),
-                strong(t!("Extract"), p.accent, p.on_accent, ready)
+                strong(t!("Extract"), lit(p).0, lit(p).1, ready)
             ];
             let body = column![
                 title(t!("Password Required").into()),
@@ -2041,7 +2102,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                 .push(
                     row![
                         plain(t!("Cancel"), Message::CloseDialog),
-                        strong(if unknown { t!("Connect Anyway") } else { t!("Connect") }, p.accent, p.on_accent, ready)
+                        strong(if unknown { t!("Connect Anyway") } else { t!("Connect") }, lit(p).0, lit(p).1, ready)
                     ]
                     .spacing(10),
                 );
@@ -2062,7 +2123,7 @@ fn dialog<'a>(app: &'a App, dialog: &'a Dialog, leaving: bool) -> El<'a> {
                 text(note).size(size - 1.0).color(if failed { p.danger } else { p.muted }),
                 row![
                     plain(t!("Cancel"), Message::CloseDialog),
-                    strong(t!("Unlock"), p.accent, p.on_accent, ready)
+                    strong(t!("Unlock"), lit(p).0, lit(p).1, ready)
                 ]
                 .spacing(10)
             ];
@@ -2171,7 +2232,7 @@ fn cleaning<'a>(app: &App, found: Option<&'a [Junk]>, chosen: &std::collections:
         button(wide(label).font(bold()))
             .width(Length::Fill)
             .padding(roomy(app, 10, 16))
-            .style(filled(p.danger, p.background))
+            .style(filled(p, p.danger, p.background))
             .on_press_maybe((!chosen.is_empty()).then_some(Message::DialogSubmit))
     };
     if sure {
@@ -2347,7 +2408,7 @@ fn rights<'a>(app: &App, path: &std::path::Path, mode: u32, dir: bool) -> El<'a>
                 .width(Length::Fill)
                 .padding([6, 8])
                 .on_press(Message::SetMode(path.to_path_buf(), mode ^ bit));
-            line = line.push(if mode & bit != 0 { chip.style(filled(p.accent, p.on_accent)) } else { chip.style(soft(p)) });
+            line = line.push(if mode & bit != 0 { chip.style(primary(p)) } else { chip.style(soft(p)) });
         }
         lines = lines.push(line);
     }
@@ -2446,7 +2507,7 @@ fn preview<'a>(app: &'a App, entry: &'a Entry, content: Option<&'a Content>, pag
         head = head.push(button(text(t!("Open")).size(size)).padding([7, 16]).style(soft(p)).on_press(Message::DialogSubmit));
     }
     head = head.push(tool(app, "close", 32.0, Message::CloseDialog));
-    let body = container(body).width(Length::Fill).height(height).clip(true).style(tinted(p.background, LARGE));
+    let body = container(body).width(Length::Fill).height(height).clip(true).style(tinted(p.background, p.corner(LARGE)));
     column![head.height(40), body].spacing(10).into()
 }
 
@@ -2503,7 +2564,7 @@ fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a
         button(text(act).size(size).font(bold()).align_x(Alignment::Center).width(Length::Fill))
             .width(Length::Fill)
             .padding(roomy(app, 10, 16))
-            .style(filled(p.accent, p.on_accent))
+            .style(primary(p))
             .on_press_maybe(ready.then_some(Message::DialogSubmit)),
     ]
     .spacing(10);
@@ -2532,7 +2593,7 @@ fn renames<'a>(app: &'a App, pattern: &'a Pattern, plan: &'a app::Plan) -> El<'a
         .align_y(Alignment::Center),
         container(scrollable(list).height(220).width(Length::Fill).direction(thin(app)).style(scroll_style(p)))
             .padding([12, 16])
-            .style(tinted(p.hover(), LARGE)),
+            .style(plate(p, LARGE)),
         buttons,
     ]
     .spacing(12)
@@ -2594,7 +2655,7 @@ fn preferences(app: &App) -> El<'_> {
     let chip = |label: String, on: bool, message: Message| -> El<'_> {
         let content = text(label).size(size);
         let chip = button(content).padding(roomy(app, 8, 16)).on_press(message);
-        if on { chip.style(filled(p.accent, p.on_accent)).into() } else { chip.style(soft(p)).into() }
+        if on { chip.style(primary(p)).into() } else { chip.style(soft(p)).into() }
     };
     let per_row = if app.size.width > 620.0 { 4 } else { 2 };
     let mut themes = column![].spacing(8);
@@ -2634,14 +2695,17 @@ fn preferences(app: &App) -> El<'_> {
     icons.extend(app.icon_themes.iter().map(|name| chip(name.clone(), app.config.icon_theme == *name, Message::SetIcons(name.clone()))));
     let toggle_in = |section: &'static str, label: &'static str, on: bool, key: &'static str| -> El<'_> {
         let (bg, knob, line) = if on {
-            (p.accent, p.on_accent, p.accent)
+            (lit(p).0, lit(p).1, lit(p).0)
+        } else if p.lines {
+            (Color::TRANSPARENT, p.muted, p.border())
         } else {
             (p.pressed(), p.muted, alpha(p.muted, 0.6))
         };
+        let rim = if p.lines { 1.0 } else { 2.0 };
         let switch = toggler(on).size(26).on_toggle(move |v| Message::Set(section, key, v.into())).style(move |_, _| {
             toggler::Style {
                 background: bg.into(),
-                background_border_width: if on { 0.0 } else { 2.0 },
+                background_border_width: if on { 0.0 } else { rim },
                 background_border_color: line,
                 foreground: knob.into(),
                 foreground_border_width: 0.0,
@@ -2729,7 +2793,7 @@ fn preferences(app: &App) -> El<'_> {
 fn group<'a>(app: &App, rows: Vec<El<'a>>) -> El<'a> {
     let last = rows.len().saturating_sub(1);
     let height = app.fit(app.line() * 1.6 + 20.0, 64.0);
-    let color = app.palette.hover();
+    let p = &app.palette;
     column(rows.into_iter().enumerate().map(|(index, content)| {
         let top = if index == 0 { LARGE } else { TINY };
         let bottom = if index == last { LARGE } else { TINY };
@@ -2738,7 +2802,7 @@ fn group<'a>(app: &App, rows: Vec<El<'a>>) -> El<'a> {
             .height(height)
             .padding([0, 16])
             .align_y(Alignment::Center)
-            .style(tinted(color, border::top(top).bottom(bottom)))
+            .style(plate(p, border::top(top).bottom(bottom)))
             .into()
     }))
     .spacing(3)
@@ -2747,7 +2811,7 @@ fn group<'a>(app: &App, rows: Vec<El<'a>>) -> El<'a> {
 
 fn swatch<'a>(app: &App, theme: &'a Palette) -> El<'a> {
     let p = &app.palette;
-    let on = app.config.theme == theme.id;
+    let on = p.id == theme.id;
     let size = app.config.font.size;
     let dot = |color: Color| container(space()).width(12).height(12).style(tinted(color, 6.0));
     let name = text(shorten(&theme.name, 108.0 * stretch(size), 12.0)).size(12).color(theme.text).wrapping(text::Wrapping::None);
@@ -2778,7 +2842,7 @@ fn shortcuts(app: &App) -> El<'_> {
             .spacing(6)
             .align_y(Alignment::Center);
         for key in keys {
-            content = content.push(container(text(key).size(size - 1.5)).padding([4, 10]).style(tinted(p.hover(), SMALL)));
+            content = content.push(container(text(key).size(size - 1.5)).padding([4, 10]).style(plate(p, SMALL)));
         }
         content
     };

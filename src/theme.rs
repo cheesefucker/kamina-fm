@@ -17,12 +17,15 @@ pub struct Palette {
     pub on_accent: Color,
     pub folder: Color,
     pub danger: Color,
+    /// Draws lines around things instead of filling them, as chili-shell does.
+    pub lines: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct ThemeFile {
     name: Option<String>,
     inherits: Option<String>,
+    lines: Option<bool>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
 }
@@ -66,24 +69,43 @@ impl Palette {
     }
 
     pub fn hover(&self) -> Color {
-        alpha(self.text, 0.07)
+        if self.lines { self.surface } else { alpha(self.text, 0.07) }
     }
 
     pub fn pressed(&self) -> Color {
-        alpha(self.text, 0.13)
+        if self.lines { mix(self.surface, self.folder, 0.25) } else { alpha(self.text, 0.13) }
     }
 
     pub fn border(&self) -> Color {
+        if self.lines {
+            return mix(self.background, self.folder, 0.42);
+        }
         alpha(self.text, if self.is_dark() { 0.09 } else { 0.13 })
     }
 
     pub fn selection(&self) -> Color {
+        if self.lines {
+            return mix(self.background, self.folder, 0.6);
+        }
         alpha(self.accent, if self.is_dark() { 0.28 } else { 0.22 })
     }
 
     /// Text and symbols on the selection color.
     pub fn on_selection(&self) -> Color {
+        if self.lines {
+            return self.text;
+        }
         mix(self.text, self.accent, if self.is_dark() { 0.3 } else { 0.0 })
+    }
+
+    /// The corners of buttons and fields.
+    pub fn round(&self, radius: f32) -> f32 {
+        if self.lines { radius.min(8.0) } else { radius }
+    }
+
+    /// The corners of panels.
+    pub fn corner(&self, radius: f32) -> f32 {
+        if self.lines { radius.min(14.0) } else { radius }
     }
 
     pub fn iced(&self) -> iced::Theme {
@@ -130,39 +152,60 @@ fn blank() -> Palette {
         on_accent: Color::WHITE,
         folder: c(0x62, 0xa0, 0xea),
         danger: c(0xff, 0x7b, 0x63),
+        lines: false,
     }
 }
 
-/// The colors Caelestia Shell currently uses, kept in this file.
-pub fn caelestia_file() -> PathBuf {
-    crate::places::xdg("XDG_STATE_HOME", ".local/state").join("caelestia/scheme.json")
+/// The colors chili-shell draws with now and gives to other programs, kept in this file.
+pub fn chili_file() -> PathBuf {
+    crate::places::xdg("XDG_STATE_HOME", ".local/state").join("chili-shell/programs.json")
 }
 
-fn caelestia(text: &str) -> Option<Palette> {
+fn chili(text: &str) -> Option<Palette> {
     let scheme: serde_json::Value = serde_json::from_str(text).ok()?;
     let color = |key: &str| parse_hex(&format!("#{}", scheme["colours"][key].as_str()?));
     Some(Palette {
-        id: "caelestia".into(),
-        name: "Caelestia".into(),
+        id: "chili".into(),
+        name: "Chili".into(),
         background: color("surface")?,
-        sidebar: color("surfaceContainer")?,
-        surface: color("surfaceContainerHigh")?,
+        sidebar: color("surface")?,
+        surface: color("surfaceBright")?,
         text: color("onSurface")?,
         muted: color("onSurfaceVariant")?,
         accent: color("primary")?,
         on_accent: color("onPrimary")?,
-        folder: color("primary")?,
+        folder: color("secondary")?,
         danger: color("error")?,
+        lines: true,
     })
 }
 
-/// All themes, with the one of Caelestia Shell if it is there and no file replaces it.
+/// The theme that a name in the settings means. "auto" is the one of chili-shell, where it is there.
+/// "caelestia" was the theme of a shell that is not supported any more.
+pub fn find<'a>(themes: &'a [Palette], id: &str) -> Option<&'a Palette> {
+    let named = |id: &str| themes.iter().find(|t| t.id == id);
+    match id {
+        "auto" => named("chili").or_else(|| named("adwaita-dark")),
+        "caelestia" => named(id).or_else(|| find(themes, "auto")),
+        _ => named(id),
+    }
+}
+
+/// Whether a theme may come from chili-shell.
+pub fn follows_shell(id: &str) -> bool {
+    matches!(id, "auto" | "chili" | "caelestia")
+}
+
+/// All themes, with the one of chili-shell if it is there.
+/// The file `chili.toml` is written by chili-shell itself, so what the shell says now goes first.
 pub fn available(dir: &Path) -> (Vec<Palette>, Vec<String>) {
     let (mut themes, errors) = load_all(dir);
-    if !themes.iter().any(|t| t.id == "caelestia")
-        && let Some(theme) = std::fs::read_to_string(caelestia_file()).ok().and_then(|text| caelestia(&text))
-    {
-        themes.push(theme);
+    let theme = std::fs::read_to_string(chili_file()).ok().and_then(|text| chili(&text));
+    match (themes.iter_mut().find(|t| t.id == "chili"), theme) {
+        (Some(old), Some(theme)) => *old = theme,
+        (Some(old), None) => old.lines = true,
+        (None, Some(theme)) => themes.push(theme),
+        (None, None) => {}
     }
     (themes, errors)
 }
@@ -237,6 +280,9 @@ fn resolve(
             (_, None) => errors.push(format!("Theme {id}: bad color '{text}' for '{key}'")),
         }
     }
+    if let Some(lines) = file.lines {
+        palette.lines = lines;
+    }
     if !file.colors.contains_key("folder") && file.inherits.is_none() {
         palette.folder = palette.accent;
     }
@@ -255,16 +301,28 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_caelestia_scheme() {
-        let names = [
-            "surface", "surfaceContainer", "surfaceContainerHigh", "onSurface", "onSurfaceVariant", "onPrimary",
-            "error",
-        ];
-        let colors: Vec<_> = names.iter().map(|name| format!("\"{name}\": \"100d11\"")).collect();
-        let text = format!("{{\"colours\": {{{}, \"primary\": \"dbbce5\"}}}}", colors.join(", "));
-        let theme = caelestia(&text).unwrap();
-        assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#dbbce5".into(), "#100d11".into()));
-        assert!(caelestia("{\"colours\": {}}").is_none() && caelestia("{").is_none());
+    fn reads_the_colors_of_chili_shell() {
+        let names = ["surface", "surfaceBright", "onSurface", "onSurfaceVariant", "onPrimary", "secondary", "error"];
+        let colors: Vec<_> = names.iter().map(|name| format!("\"{name}\": \"0b0b0c\"")).collect();
+        let text = format!("{{\"colours\": {{{}, \"primary\": \"ff8073\"}}}}", colors.join(", "));
+        let theme = chili(&text).unwrap();
+        assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#ff8073".into(), "#0b0b0c".into()));
+        assert!(theme.lines && theme.round(1000.0) == 8.0);
+        assert!(chili("{\"colours\": {}}").is_none() && chili("{").is_none());
+    }
+
+    #[test]
+    fn the_shell_is_followed_by_itself() {
+        let (mut themes, _) = load_all(Path::new("/nonexistent"));
+        for id in ["auto", "caelestia"] {
+            assert_eq!(find(&themes, id).unwrap().id, "adwaita-dark");
+        }
+        themes.push(Palette { id: "chili".into(), ..blank() });
+        for id in ["auto", "caelestia", "chili"] {
+            assert_eq!(find(&themes, id).unwrap().id, "chili");
+        }
+        assert_eq!(find(&themes, "nord").unwrap().id, "nord");
+        assert!(find(&themes, "nothing").is_none());
     }
 
     #[test]
@@ -272,7 +330,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("mine.toml"),
-            "name = \"Mine\"\ninherits = \"nord\"\n[colors]\naccent = \"#f00\"\n",
+            "name = \"Mine\"\ninherits = \"nord\"\nlines = true\n[colors]\naccent = \"#f00\"\n",
         )
         .unwrap();
         std::fs::write(dir.path().join("loop.toml"), "inherits = \"loop\"").unwrap();
@@ -282,6 +340,7 @@ mod tests {
         let mine = themes.iter().find(|t| t.id == "mine").unwrap();
         assert_eq!(mine.background, nord.background);
         assert_eq!(to_hex(mine.accent), "#ff0000");
+        assert!(mine.lines && !nord.lines);
         assert_eq!(errors.len(), 2, "{errors:?}");
     }
 }

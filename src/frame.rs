@@ -10,11 +10,19 @@ pub struct Frame {
     radius: f32,
     inside: Color,
     outside: Color,
+    line: Color,
 }
 
 /// The frame of the window, with a panel for the files in it.
 pub fn frame(inset: Padding, radius: f32, inside: Color, outside: Color) -> Frame {
-    Frame { size: Size::new(Length::Fill, Length::Fill), inset, radius, inside, outside }
+    Frame { size: Size::new(Length::Fill, Length::Fill), inset, radius, inside, outside, line: Color::TRANSPARENT }
+}
+
+impl Frame {
+    /// Draws a thin line around the hole.
+    pub fn line(self, line: Color) -> Self {
+        Self { line, ..self }
+    }
 }
 
 /// Rounds the inner corner where something grows out of the frame, at its bottom right.
@@ -25,6 +33,7 @@ pub fn fillet(radius: f32, color: Color) -> Frame {
         radius,
         inside: Color::TRANSPARENT,
         outside: color,
+        line: Color::TRANSPARENT,
     }
 }
 
@@ -61,7 +70,22 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Frame {
             border: Border { color: self.outside, width, radius: (width + self.radius).into() },
             ..Default::default()
         };
-        renderer.with_layer(bounds, |renderer| renderer.fill_quad(quad, self.inside));
+        let line = renderer::Quad {
+            bounds: Rectangle {
+                x: bounds.x + inset.left,
+                y: bounds.y + inset.top,
+                width: (bounds.width - inset.left - inset.right).max(0.0),
+                height: (bounds.height - inset.top - inset.bottom).max(0.0),
+            },
+            border: Border { color: self.line, width: 1.0, radius: self.radius.into() },
+            ..Default::default()
+        };
+        renderer.with_layer(bounds, |renderer| {
+            renderer.fill_quad(quad, self.inside);
+            if self.line.a > 0.0 {
+                renderer.fill_quad(line, Color::TRANSPARENT);
+            }
+        });
     }
 }
 

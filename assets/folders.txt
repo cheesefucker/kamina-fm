@@ -434,7 +434,7 @@ gtk: gtk gtk2 gtk20 gtk3 gtk30 gtk4 gtk40
 gnome: gnome gnomeshell nautilus gvfs gnomecalculator gnomecontrolcenter glib gedit
 kde: kde kde4 kdeorg plasma dolphin kate konsole kwin baloofileinfo okular krunner gwenview
 xfce: xfce xfce4 thunar
-hyprland: hypr hyprland hyprpm hyprlock hypridle hyprfm caelestia hyprdots
+hyprland: hypr hyprland hyprpm hyprlock hypridle hyprfm hyprdots
 sway: sway swaylock swayidle
 wayland: wayland xwayland
 i3: i3 i3status i3blocks

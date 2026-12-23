@@ -580,7 +580,7 @@ impl App {
     fn apply_config(&mut self) -> Vec<String> {
         crate::i18n::choose(&self.config.language);
         let mut errors = Vec::new();
-        match self.themes.iter().find(|t| t.id == self.config.theme) {
+        match theme::find(&self.themes, &self.config.theme) {
             Some(found) => self.palette = found.clone(),
             None => errors.push(t!("Theme '{}' was not found", self.config.theme)),
         }
@@ -601,8 +601,8 @@ impl App {
         {
             config_dirs.push(parent.to_path_buf());
         }
-        if self.config.theme == "caelestia"
-            && let Some(parent) = theme::caelestia_file().parent()
+        if theme::follows_shell(&self.config.theme)
+            && let Some(parent) = theme::chili_file().parent()
         {
             config_dirs.push(parent.to_path_buf());
         }
@@ -3181,11 +3181,11 @@ pub fn listen(event: iced::Event, status: event::Status, id: window::Id) -> Opti
 fn watch(data: &(bool, Vec<PathBuf>)) -> impl iced::futures::Stream<Item = Message> + use<> {
     use notify::Watcher;
     let (config, paths) = data.clone();
-    let scheme = theme::caelestia_file();
+    let scheme = theme::chili_file();
     iced::stream::channel(4, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            // Caelestia keeps other files beside its colors, which change all the time.
+            // The shell keeps other files beside its colors, which change all the time.
             let news = |path: &PathBuf| !config || path.parent() != scheme.parent() || *path == scheme;
             if event.is_ok_and(|e| !e.kind.is_access() && (e.paths.is_empty() || e.paths.iter().any(news))) {
                 let _ = send.send(());

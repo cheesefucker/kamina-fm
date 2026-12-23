@@ -190,6 +190,10 @@ key = "ctrl+e"
 
 `kamina --list-actions` muestra los nombres de todas las acciones y `kamina --list-themes` todos los temas. `animations = false` desactiva las animaciones. El desenfoque detrás de una ventana transparente lo hace el compositor; en Hyprland es `decoration:blur`.
 
+### El tema de chili-shell
+
+Donde hay [chili-shell](https://github.com/cheesefucker/chili-shell), Kamina lo sigue por sí sola: `theme = "auto"` es el valor por defecto. `theme = "chili"` toma siempre los colores de [chili-shell](https://github.com/cheesefucker/chili-shell) y su aspecto: placas negras, líneas finas y esquinas pequeñas. Las ventanas abiertas siguen cada cambio del fondo o de la paleta. El shell guarda sus colores cuando `programs`, en la sección `[theme]` de sus ajustes, nombra al menos un programa, por ejemplo `"kamina"`.
+
 ### Tu propio tema
 
 Pon un archivo en `~/.config/kamina/themes/`. Su nombre es el identificador del tema:
@@ -203,7 +207,7 @@ accent = "#f5c2e7"
 folder = "#fab387"
 ```
 
-Colores: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Sin `inherits`, los colores que falten se toman de Adwaita Dark.
+Colores: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Sin `inherits`, los colores que falten se toman de Adwaita Dark. `lines = true` antes de `[colors]` dibuja líneas finas en lugar de rellenos, como en chili-shell.
 
 ## ¿Algo no funciona?
 

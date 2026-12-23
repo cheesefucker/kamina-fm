@@ -190,6 +190,10 @@ key = "ctrl+e"
 
 `kamina --list-actions` покажет названия всех действий, `kamina --list-themes` — все темы. `animations = false` отключает анимации. Размытие за прозрачным окном делает композитор, в Hyprland это `decoration:blur`.
 
+### Тема chili-shell
+
+Там, где есть [chili-shell](https://github.com/cheesefucker/chili-shell), Kamina подключается к нему сама: по умолчанию стоит `theme = "auto"`. `theme = "chili"` всегда берёт цвета [chili-shell](https://github.com/cheesefucker/chili-shell) и его вид: чёрные плиты, тонкие линии и небольшие скругления. Открытые окна сразу следуют за сменой обоев или палитры. Шелл записывает свои цвета, если в его настройках в разделе `[theme]` в списке `programs` есть хотя бы одна программа, например `"kamina"`.
+
 ### Своя тема
 
 Положи файл в `~/.config/kamina/themes/`. Его имя станет именем темы:
@@ -203,7 +207,7 @@ accent = "#f5c2e7"
 folder = "#fab387"
 ```
 
-Цвета: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Без `inherits` недостающие цвета берутся из Adwaita Dark.
+Цвета: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Без `inherits` недостающие цвета берутся из Adwaita Dark. `lines = true` перед `[colors]` рисует тонкие линии вместо заливок, как в chili-shell.
 
 ## Что-то не работает?
 
