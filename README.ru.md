@@ -192,7 +192,7 @@ key = "ctrl+e"
 
 ### Тема chili-shell
 
-Там, где есть [chili-shell](https://github.com/cheesefucker/chili-shell), Kamina подключается к нему сама: по умолчанию стоит `theme = "auto"`. `theme = "chili"` всегда берёт цвета [chili-shell](https://github.com/cheesefucker/chili-shell) и зернистость его панелей под файлами. Открытые окна сразу следуют за сменой обоев или палитры. Шелл записывает свои цвета, если в его настройках в разделе `[theme]` в списке `programs` есть хотя бы одна программа, например `"kamina"`.
+Там, где есть [chili-shell](https://github.com/cheesefucker/chili-shell), Kamina подключается к нему сама: по умолчанию стоит `theme = "auto"`. `theme = "chili"` всегда берёт цвета [chili-shell](https://github.com/cheesefucker/chili-shell) и зернистость его панелей. Открытые окна сразу следуют за сменой обоев или палитры. Шелл записывает свои цвета, если в его настройках в разделе `[theme]` в списке `programs` есть хотя бы одна программа, например `"kamina"`.
 
 ### Своя тема
 
@@ -207,7 +207,7 @@ accent = "#f5c2e7"
 folder = "#fab387"
 ```
 
-Цвета: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Без `inherits` недостающие цвета берутся из Adwaita Dark. `lines = true` перед `[colors]` рисует тонкие линии вместо заливок, как в chili-shell, а `grain = true` кладёт под файлы текстуру его панелей.
+Цвета: `background`, `sidebar`, `surface`, `text`, `muted`, `accent`, `on_accent`, `folder`, `danger`. Без `inherits` недостающие цвета берутся из Adwaita Dark. `lines = true` перед `[colors]` рисует тонкие линии вместо заливок, как в chili-shell, а `grain = true` кладёт на фон текстуру его панелей.
 
 ## Что-то не работает?
 

@@ -172,7 +172,7 @@ fn chili(text: &str) -> Option<Palette> {
         id: "chili".into(),
         name: "Chili".into(),
         background: color("surface")?,
-        sidebar: color("surfaceContainerHigh").or_else(|| color("surface"))?,
+        sidebar: color("surfaceContainerLow").or_else(|| color("surface"))?,
         surface: color("surfaceBright")?,
         text: color("onSurface")?,
         // Older shells have no quiet color without a hue.

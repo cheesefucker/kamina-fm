@@ -1505,6 +1505,15 @@ fn sidebar(app: &App) -> El<'_> {
         .into()
 }
 
+/// The noise of the frame, for what looks like a part of it. It takes no more room than is there.
+fn noise<'a>(app: &App) -> El<'a> {
+    let p = &app.palette;
+    if !p.grain {
+        return space().into();
+    }
+    crate::frame::noise(p.sidebar, app.config.window.opacity).into()
+}
+
 /// The sidebar over the files, in a window that is too narrow for both.
 fn drawer(app: &App) -> Option<El<'_>> {
     if !app.drawer || !app.narrow() {
@@ -1513,7 +1522,7 @@ fn drawer(app: &App) -> Option<El<'_>> {
     let p = &app.palette;
     let color = Color { a: 1.0, ..p.sidebar };
     let border = edge(if p.lines { p.border() } else { Color::TRANSPARENT }, border::right(p.corner(LARGE)));
-    let body = container(places_list(app)).height(Length::Fill).style(move |_| container::Style {
+    let body = container(stack![places_list(app)].push_under(noise(app))).height(Length::Fill).style(move |_| container::Style {
         background: Some(color.into()),
         border,
         shadow: Shadow { color: alpha(Color::BLACK, 0.4), offset: Vector::ZERO, blur_radius: 24.0 },
@@ -1669,7 +1678,7 @@ fn status(app: &App) -> El<'_> {
         let color = alpha(p.sidebar, app.config.window.sidebar_opacity);
         let large = p.corner(LARGE);
         let radius = border::Radius { top_left: large, bottom_right: large, ..Default::default() };
-        let body = container(text(label).size(size)).padding([8, 16]);
+        let body = container(stack![container(text(label).size(size)).padding([8, 16])].push_under(noise(app)));
         let notch: El<'_> = if p.lines {
             let border = edge(p.border(), radius);
             let style = move |_: &iced::Theme| container::Style { background: Some(color.into()), border, ..Default::default() };

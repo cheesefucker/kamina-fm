@@ -24,8 +24,9 @@ struct Grain {
 }
 
 impl Grain {
-    /// Covers an area. The squares are counted from the corner of the whole, so they stay where they are.
-    fn draw(self, renderer: &mut iced::Renderer, whole: Rectangle, area: Rectangle) {
+    /// Covers an area with the texture of the files, or with the noise for a plate.
+    /// The squares are counted from the corner of the whole, so they stay where they are.
+    fn draw(self, renderer: &mut iced::Renderer, plate: Option<Color>, whole: Rectangle, area: Rectangle) {
         if area.width <= 0.0 || area.height <= 0.0 {
             return;
         }
@@ -40,7 +41,10 @@ impl Grain {
                         width: side,
                         height: side,
                     };
-                    let handle = grain::tile(self.dots, self.noise, column, row);
+                    let handle = match plate {
+                        Some(color) => grain::rough(color),
+                        None => grain::tile(self.dots, self.noise, column, row),
+                    };
                     let image = Image::new(handle).filter_method(FilterMethod::Nearest).opacity(self.opacity);
                     renderer.draw_image(image, bounds, area);
                 }
@@ -60,7 +64,7 @@ impl Frame {
         Self { line, ..self }
     }
 
-    /// Puts a texture in the hole.
+    /// Puts a texture in the hole, and noise around it.
     pub fn grain(self, dots: Color, noise: Color, opacity: f32) -> Self {
         Self { grain: Some(Grain { dots, noise, opacity }), ..self }
     }
@@ -126,11 +130,62 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Frame {
             renderer.fill_quad(quad, self.inside);
         });
         if let Some(grain) = self.grain {
-            grain.draw(renderer, bounds, line.bounds);
+            let hole = line.bounds;
+            let (right, bottom) = (hole.x + hole.width, hole.y + hole.height);
+            let part = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width, height };
+            grain.draw(renderer, None, bounds, hole);
+            for area in [
+                part(bounds.x, bounds.y, bounds.width, hole.y - bounds.y),
+                part(bounds.x, bottom, bounds.width, bounds.y + bounds.height - bottom),
+                part(bounds.x, hole.y, hole.x - bounds.x, hole.height),
+                part(right, hole.y, bounds.x + bounds.width - right, hole.height),
+            ] {
+                grain.draw(renderer, Some(self.outside), bounds, area);
+            }
         }
         if self.line.a > 0.0 {
             renderer.with_layer(bounds, |renderer| renderer.fill_quad(line, Color::TRANSPARENT));
         }
+    }
+}
+
+/// Only the noise that is around the hole, for other things that look like a part of the frame.
+pub struct Noise {
+    plate: Color,
+    opacity: f32,
+}
+
+pub fn noise(plate: Color, opacity: f32) -> Noise {
+    Noise { plate, opacity }
+}
+
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Noise {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fill)
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut iced::Renderer,
+        _: &iced::Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let grain = Grain { dots: self.plate, noise: self.plate, opacity: self.opacity };
+        grain.draw(renderer, Some(self.plate), layout.bounds(), layout.bounds());
+    }
+}
+
+impl<'a, Message: 'a> From<Noise> for Element<'a, Message> {
+    fn from(noise: Noise) -> Self {
+        Element::new(noise)
     }
 }
 

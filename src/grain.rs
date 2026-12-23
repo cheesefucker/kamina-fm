@@ -1,5 +1,5 @@
 //! The texture on the panels of chili-shell, standing still and fainter: a lattice, waves of dots
-//! and noise. It is only under the files, the frame around them is plain.
+//! and noise under the files, and only noise on the frame around them, as on the cards there.
 use iced::Color;
 use iced::widget::image::Handle;
 use std::cell::RefCell;
@@ -14,6 +14,8 @@ const NOISE: f32 = 0.02;
 /// How much the points of the lattice and the waves cover.
 const POINT: f32 = 0.4;
 const WAVE: f32 = 0.35;
+/// How far the noise of the frame goes from its color, of 255.
+const ROUGH: f32 = 15.0;
 
 type Colors = [[u8; 4]; 2];
 
@@ -21,6 +23,8 @@ type Colors = [[u8; 4]; 2];
 struct Cache {
     colors: Colors,
     tiles: HashMap<(u32, u32), Handle>,
+    /// The noise for a brightness. It has no pattern, so one square does for all places.
+    rough: Option<(u8, Handle)>,
 }
 
 thread_local! {
@@ -32,11 +36,39 @@ pub fn tile(dots: Color, noise: Color, column: u32, row: u32) -> Handle {
     let colors = [dots.into_rgba8(), noise.into_rgba8()];
     CACHE.with_borrow_mut(|cache| {
         if cache.colors != colors {
-            *cache = Cache { colors, tiles: HashMap::new() };
+            (cache.colors, cache.tiles) = (colors, HashMap::new());
         }
         let make = || Handle::from_rgba(TILE, TILE, pixels(colors, column, row));
         cache.tiles.entry((column, row)).or_insert_with(make).clone()
     })
+}
+
+/// Noise for a plate of this color, as bright on the whole as the plate is.
+pub fn rough(plate: Color) -> Handle {
+    let level = (255.0 * (0.299 * plate.r + 0.587 * plate.g + 0.114 * plate.b)) as u8;
+    CACHE.with_borrow_mut(|cache| match &cache.rough {
+        Some((made, handle)) if *made == level => handle.clone(),
+        _ => {
+            let handle = Handle::from_rgba(TILE, TILE, noise(level));
+            cache.rough = Some((level, handle.clone()));
+            handle
+        }
+    })
+}
+
+/// White where it is brighter than the plate, and black where it is darker.
+fn noise(level: u8) -> Vec<u8> {
+    let level = f32::from(level);
+    let mut out = Vec::with_capacity((TILE * TILE * 4) as usize);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let far = ROUGH * (random(x, y) - 0.5 + 0.6 * (random(x / 2 + TILE, y / 2) - 0.5));
+            let (color, room) = if far > 0.0 { (255, 255.0 - level) } else { (0, level) };
+            let alpha = (far.abs() / room.max(1.0)).min(0.8);
+            out.extend([color, color, color, (alpha * 255.0).round() as u8]);
+        }
+    }
+    out
 }
 
 fn pixels([dots, noise]: Colors, column: u32, row: u32) -> Vec<u8> {
@@ -97,5 +129,21 @@ mod tests {
         let dots = made.chunks(4).filter(|p| p[0] == 40).count() as f32 / (TILE * TILE) as f32;
         assert!((0.02..0.2).contains(&dots), "{dots}");
         assert!(made.chunks(4).all(|p| p[0] == 40 || p[3] <= 5));
+    }
+
+    #[test]
+    fn noise_keeps_the_brightness_of_the_plate() {
+        for level in [20, 40, 128, 230] {
+            let shown = |p: &[u8]| {
+                let alpha = f32::from(p[3]) / 255.0;
+                f32::from(p[0]) * alpha + f32::from(level) * (1.0 - alpha)
+            };
+            let made = noise(level);
+            let count = (TILE * TILE) as f32;
+            let mean = made.chunks(4).map(shown).sum::<f32>() / count;
+            assert!((mean - f32::from(level)).abs() < 1.0, "{mean}, not {level}");
+            let spread = (made.chunks(4).map(|p| (shown(p) - mean).powi(2)).sum::<f32>() / count).sqrt();
+            assert!((4.0..8.0).contains(&spread), "{spread} on {level}");
+        }
     }
 }
