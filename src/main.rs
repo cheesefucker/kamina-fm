@@ -11,6 +11,7 @@ mod folders;
 mod frame;
 mod geometry;
 mod git;
+mod grain;
 mod hit;
 mod i18n;
 mod icons;

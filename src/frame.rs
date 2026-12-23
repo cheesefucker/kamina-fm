@@ -1,4 +1,6 @@
 use iced::advanced::widget::Tree;
+use crate::grain::{self, TILE};
+use iced::advanced::image::{FilterMethod, Image, Renderer as _};
 use iced::advanced::{Layout, Renderer as _, Widget, layout, mouse, renderer};
 use iced::{Border, Color, Element, Length, Padding, Rectangle, Size};
 
@@ -11,17 +13,30 @@ pub struct Frame {
     inside: Color,
     outside: Color,
     line: Color,
+    grain: Option<Grain>,
+}
+
+#[derive(Clone, Copy)]
+struct Grain {
+    dots: Color,
+    noise: Color,
+    opacity: f32,
 }
 
 /// The frame of the window, with a panel for the files in it.
 pub fn frame(inset: Padding, radius: f32, inside: Color, outside: Color) -> Frame {
-    Frame { size: Size::new(Length::Fill, Length::Fill), inset, radius, inside, outside, line: Color::TRANSPARENT }
+    Frame { size: Size::new(Length::Fill, Length::Fill), inset, radius, inside, outside, line: Color::TRANSPARENT, grain: None }
 }
 
 impl Frame {
     /// Draws a thin line around the hole.
     pub fn line(self, line: Color) -> Self {
         Self { line, ..self }
+    }
+
+    /// Puts a texture on both colors.
+    pub fn grain(self, dots: Color, noise: Color, opacity: f32) -> Self {
+        Self { grain: Some(Grain { dots, noise, opacity }), ..self }
     }
 }
 
@@ -34,6 +49,7 @@ pub fn fillet(radius: f32, color: Color) -> Frame {
         inside: Color::TRANSPARENT,
         outside: color,
         line: Color::TRANSPARENT,
+        grain: None,
     }
 }
 
@@ -82,10 +98,25 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Frame {
         };
         renderer.with_layer(bounds, |renderer| {
             renderer.fill_quad(quad, self.inside);
-            if self.line.a > 0.0 {
-                renderer.fill_quad(line, Color::TRANSPARENT);
+            let Some(Grain { dots, noise, opacity }) = self.grain else { return };
+            let side = TILE as f32;
+            for row in 0..(bounds.height / side).ceil() as u32 {
+                for column in 0..(bounds.width / side).ceil() as u32 {
+                    let place = Rectangle {
+                        x: bounds.x + column as f32 * side,
+                        y: bounds.y + row as f32 * side,
+                        width: side,
+                        height: side,
+                    };
+                    let handle = grain::tile(dots, noise, column, row);
+                    let image = Image::new(handle).filter_method(FilterMethod::Nearest).opacity(opacity);
+                    renderer.draw_image(image, place, bounds);
+                }
             }
         });
+        if self.line.a > 0.0 {
+            renderer.with_layer(bounds, |renderer| renderer.fill_quad(line, Color::TRANSPARENT));
+        }
     }
 }
 

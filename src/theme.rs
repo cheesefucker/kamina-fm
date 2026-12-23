@@ -19,6 +19,8 @@ pub struct Palette {
     pub danger: Color,
     /// Draws lines around things instead of filling them, as chili-shell does.
     pub lines: bool,
+    /// Puts the texture of the panels of chili-shell on the background.
+    pub grain: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -26,6 +28,7 @@ struct ThemeFile {
     name: Option<String>,
     inherits: Option<String>,
     lines: Option<bool>,
+    grain: Option<bool>,
     #[serde(default)]
     colors: BTreeMap<String, String>,
 }
@@ -153,6 +156,7 @@ fn blank() -> Palette {
         folder: c(0x62, 0xa0, 0xea),
         danger: c(0xff, 0x7b, 0x63),
         lines: false,
+        grain: false,
     }
 }
 
@@ -177,6 +181,7 @@ fn chili(text: &str) -> Option<Palette> {
         folder: color("secondary")?,
         danger: color("error")?,
         lines: true,
+        grain: true,
     })
 }
 
@@ -203,7 +208,7 @@ pub fn available(dir: &Path) -> (Vec<Palette>, Vec<String>) {
     let theme = std::fs::read_to_string(chili_file()).ok().and_then(|text| chili(&text));
     match (themes.iter_mut().find(|t| t.id == "chili"), theme) {
         (Some(old), Some(theme)) => *old = theme,
-        (Some(old), None) => old.lines = true,
+        (Some(old), None) => (old.lines, old.grain) = (true, true),
         (None, Some(theme)) => themes.push(theme),
         (None, None) => {}
     }
@@ -283,6 +288,9 @@ fn resolve(
     if let Some(lines) = file.lines {
         palette.lines = lines;
     }
+    if let Some(grain) = file.grain {
+        palette.grain = grain;
+    }
     if !file.colors.contains_key("folder") && file.inherits.is_none() {
         palette.folder = palette.accent;
     }
@@ -297,6 +305,7 @@ mod tests {
     fn bundled_themes_are_complete() {
         let (themes, errors) = load_all(Path::new("/nonexistent"));
         assert!(errors.is_empty(), "{errors:?}");
+        assert!(themes.iter().all(|t| !t.grain && !t.lines));
         assert_eq!(themes.len(), BUILTIN.len());
     }
 
@@ -307,7 +316,7 @@ mod tests {
         let text = format!("{{\"colours\": {{{}, \"primary\": \"ff8073\"}}}}", colors.join(", "));
         let theme = chili(&text).unwrap();
         assert_eq!((to_hex(theme.accent), to_hex(theme.background)), ("#ff8073".into(), "#0b0b0c".into()));
-        assert!(theme.lines && theme.round(1000.0) == 8.0);
+        assert!(theme.lines && theme.grain && theme.round(1000.0) == 8.0);
         assert!(chili("{\"colours\": {}}").is_none() && chili("{").is_none());
     }
 
@@ -330,7 +339,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("mine.toml"),
-            "name = \"Mine\"\ninherits = \"nord\"\nlines = true\n[colors]\naccent = \"#f00\"\n",
+            "name = \"Mine\"\ninherits = \"nord\"\nlines = true\ngrain = true\n[colors]\naccent = \"#f00\"\n",
         )
         .unwrap();
         std::fs::write(dir.path().join("loop.toml"), "inherits = \"loop\"").unwrap();
@@ -340,7 +349,7 @@ mod tests {
         let mine = themes.iter().find(|t| t.id == "mine").unwrap();
         assert_eq!(mine.background, nord.background);
         assert_eq!(to_hex(mine.accent), "#ff0000");
-        assert!(mine.lines && !nord.lines);
+        assert!(mine.lines && mine.grain && !nord.lines && !nord.grain);
         assert_eq!(errors.len(), 2, "{errors:?}");
     }
 }

@@ -393,13 +393,16 @@ pub fn view(app: &App) -> El<'_> {
         left: GAP,
     });
     let top = app.header() + if app.tabs.len() > 1 { app.tabs_height() } else { 0.0 };
-    let frame = frame(
+    let mut frame = frame(
         Padding { top, right: GAP, bottom: GAP + app.foot(), left: app.sidebar_width() + GAP },
         p.corner(LARGE),
         alpha(p.background, app.config.window.opacity),
         alpha(p.sidebar, app.config.window.sidebar_opacity),
     )
     .line(if p.lines { p.border() } else { Color::TRANSPARENT });
+    if p.grain {
+        frame = frame.grain(p.surface, p.text, app.config.window.opacity);
+    }
     let side: El<'_> = if app.sidebar_width() > 0.0 { sidebar(app) } else { space().into() };
     let base = stack![frame, row![side, content]];
 
